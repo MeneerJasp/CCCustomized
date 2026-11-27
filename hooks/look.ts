@@ -3,6 +3,7 @@ import type { ThemeSetArgs } from 'claude-code'
 import type { Look, LookColors, LookMode } from '../types'
 import { makeColors } from './make-colors.js'
 import { PRESETS } from './presets'
+import { checkSceneSvg, MAX_SVG, SCENES } from './scenes'
 import { err, ok, type Result } from './result'
 
 // Hand-written walker over the look shape: every value from outside (Claude, a mod, the store) passes here
@@ -34,7 +35,6 @@ const GIT = ['added', 'removed', 'modified', 'merged', 'closed', 'conflicting', 
 const ROLES = ['accent', 'danger', 'success', 'warning', 'pro']
 // gradient, vector, fill and sound pass through to the engine, which checks their insides; we cap their size.
 const MAX_BLOB = 20_000
-export const MAX_SVG = 131_072
 
 const obj = (value: unknown, path: string): Raw => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) fail(path, 'an object')
@@ -103,6 +103,12 @@ const glass: Check = (value, path) => {
   })
 }
 
+const sceneSvg: Check = (value, path) => {
+  if (typeof value !== 'string' || value.length > MAX_SVG) fail(path, `svg text of at most ${MAX_SVG} characters`)
+  const problem = checkSceneSvg(value as string)
+  if (problem !== null) fail(path, problem)
+}
+
 const backdrop: Check = (value, path) => {
   const o = obj(value, path)
   const kinds = ['color', 'gradient', 'vector', 'scene'].filter(k => k in o)
@@ -112,11 +118,13 @@ const backdrop: Check = (value, path) => {
   else if (kind === 'gradient') fields(o, path, { gradient: blob })
   else if (kind === 'vector') fields(o, path, { vector: blob })
   else {
-    fields(o, path, {
-      scene: text(36, /^ccc-[a-z0-9-]{1,32}$/),
-      svg: text(MAX_SVG),
-      glass,
-    })
+    fields(o, path, { scene: text(36, /^ccc-[a-z0-9-]{1,32}$/), svg: sceneSvg, glass })
+    if (o.scene === 'ccc-custom') {
+      if (typeof o.svg !== 'string') fail(`${path}.svg`, 'required for ccc-custom')
+    } else {
+      if (!Object.hasOwn(SCENES, o.scene as string)) fail(`${path}.scene`, `one of ${[...Object.keys(SCENES), 'ccc-custom'].join(', ')}`)
+      if ('svg' in o) fail(`${path}.svg`, 'only for ccc-custom')
+    }
   }
 }
 
