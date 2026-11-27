@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, SessionMessage, Timer } from 'claude-code'
 
-import type { Source, SourceValues } from '../types'
+import type { SourceValues } from '../types'
+import { refreshStatus } from './status'
 
 // The built-in block sources. Nothing here polls: values refresh at session start and at the end of
 // each main turn, and the clock ticks once a minute only while a clock block exists.
@@ -36,40 +37,6 @@ export async function readSources($: EngineInterface, tools: number): Promise<So
   return JSON.parse(JSON.stringify(values)) as SourceValues
 }
 
-const LIMIT_NAMES: Record<string, string> = { five_hour: '5h', seven_day: '7d', spend_limit: 'spend' }
-const pad = (n: number) => String(n).padStart(2, '0')
-
-/** A source as the words a block shows: its value, its label, and a 0–1 fill where it has one. */
-export function formatSource(source: Source, v: SourceValues): { value: string; label: string; progress?: number } {
-  switch (source) {
-    case 'context':
-      return v.context?.percent === undefined
-        ? { value: '—', label: 'context' }
-        : { value: `${Math.round(v.context.percent)}%`, label: 'context', progress: v.context.percent / 100 }
-    case 'limits': {
-      if (!v.limits?.length) return { value: '—', label: 'usage limits' }
-      const value = v.limits.map(l => `${LIMIT_NAMES[l.kind] ?? l.kind} ${Math.round(l.percentUsed)}%`).join(' · ')
-      return { value, label: 'usage limits', progress: Math.min(1, Math.max(...v.limits.map(l => l.percentUsed)) / 100) }
-    }
-    case 'cost':
-      return { value: v.cost === undefined ? '—' : `$${v.cost.toFixed(2)}`, label: 'session cost' }
-    case 'model':
-      return { value: v.model ?? '—', label: 'model' }
-    case 'branch':
-      return { value: v.branch === null ? 'no repo' : (v.branch ?? '—'), label: 'branch' }
-    case 'turns':
-      return { value: v.turns === undefined ? '—' : String(v.turns), label: 'turns' }
-    case 'tools':
-      return { value: String(v.tools), label: 'tool calls' }
-    case 'clock': {
-      const d = new Date(v.clock)
-      return { value: `${pad(d.getHours())}:${pad(d.getMinutes())}`, label: 'time' }
-    }
-    default:
-      return { value: '', label: '' }
-  }
-}
-
 /** Tool uses in the rows after `after` (all rows the first time), and the newest row's uuid. */
 async function countToolUses($: EngineInterface, after: string | null): Promise<{ count: number; upTo: string | null }> {
   const rows = (after === null ? await $.session.messages() : await $.session.messages({ after })) as unknown
@@ -87,6 +54,7 @@ export async function refreshSources($: EngineInterface): Promise<void> {
   const prev = await read($, valuesAtom)
   const fresh = await readSources($, prev.tools)
   await update($, valuesAtom, () => fresh)
+  await refreshStatus($)
 }
 
 // shortcut: one module-level timer; a reload stops `every` timers and startSources re-checks, which is all this needs.
@@ -95,6 +63,7 @@ let clockTimer: Timer | undefined
 async function tick($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
   await update($, valuesAtom, v => ({ ...v, clock: now }))
+  await refreshStatus($)
 }
 
 /** Runs the one-minute clock only while some block shows the clock. Call after blocks change. */

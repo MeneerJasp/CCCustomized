@@ -3,8 +3,10 @@ import type { Register } from 'claude-code'
 
 import { registerBackdrop } from './backdrop'
 import { startBlocks } from './blocks'
+import { registerDraw, startDraw } from './draw'
 import { registerSources, startSources } from './sources'
 import { loadState } from './state'
+import { refreshStatus } from './status'
 import { registerTheme, startTheme } from './theme'
 import { registerTools, startTools } from './tools'
 
@@ -18,10 +20,13 @@ export const register: Register = on => {
     await startTools($).catch(error => $.ui.log(`cccustomized: tools did not start: ${String(error)}`, { to: 'debug' }))
     await startTheme($).catch(error => $.ui.log(`cccustomized: theme did not start: ${String(error)}`, { to: 'debug' }))
     await startSources($).catch(error => $.ui.log(`cccustomized: sources did not start: ${String(error)}`, { to: 'debug' }))
+    await startDraw($).catch(error => $.ui.log(`cccustomized: dashboard did not start: ${String(error)}`, { to: 'debug' }))
+    await refreshStatus($).catch(error => $.ui.log(`cccustomized: status did not start: ${String(error)}`, { to: 'debug' }))
     return done
   })
   registerTheme(on)
   registerTools(on)
   registerSources(on)
+  registerDraw(on)
   registerBackdrop(on)
 }

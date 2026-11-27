@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { formatSource, readSources } from '../hooks/sources'
+import { formatSource } from '../hooks/format'
+import { readSources } from '../hooks/sources'
 
 const USAGE = {
   startedAt: 0,

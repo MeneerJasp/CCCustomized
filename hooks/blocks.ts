@@ -5,6 +5,7 @@ import type { Block, BlockData, BlockLayoutKind, Layout, Place, Source } from '.
 import { DEFAULT_LAYOUT, validateLayout } from './layout'
 import { err, ok, type Result } from './result'
 import { syncClock } from './sources'
+import { refreshStatus } from './status'
 
 // Blocks are data, never code. Everything a caller sends passes validateBlock / validateData here,
 // and every write re-reads the store first so two sessions can't drop each other's blocks.
@@ -150,17 +151,20 @@ async function writeProjectData($: EngineInterface, id: string, data: BlockData)
   for (const dropped of roots.slice(MAX_PROJECTS)) await $.store.delete(projectKey(dropped))
   await $.store.set('projects', roots.slice(0, MAX_PROJECTS))
   await update($, projectDataAtom, () => current)
+  await refreshStatus($)
 }
 
 async function saveBlocks($: EngineInterface, list: Block[]): Promise<void> {
   await $.store.set('blocks', list)
   await update($, blocksAtom, () => list)
   await syncClock($)
+  await refreshStatus($)
 }
 
 async function saveLayout($: EngineInterface, layout: Layout): Promise<void> {
   await $.store.set('layout', layout)
   await update($, layoutAtom, () => layout)
+  await refreshStatus($)
 }
 
 /** Puts a block in a place. */

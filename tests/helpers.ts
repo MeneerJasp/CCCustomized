@@ -5,7 +5,11 @@ import type { On, Register } from 'claude-code'
 
 export type Seen = { op: 'set' | 'clear'; by: string; args?: Record<string, unknown> }
 
-export const world = (on: On, store: Record<string, unknown> = {}, opts: { root?: () => string | null } = {}) => {
+export const world = (
+  on: On,
+  store: Record<string, unknown> = {},
+  opts: { root?: () => string | null; rows?: (e: { after?: string; last?: number }) => unknown[] } = {},
+) => {
   const seen: Seen[] = []
   const registered: { name: string; description: string }[] = []
   const logs: string[] = []
@@ -33,7 +37,7 @@ export const world = (on: On, store: Record<string, unknown> = {}, opts: { root?
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000, percent: 42 }, rateLimits: [] } }) as never)
   on('session.model', () => ({ value: 'claude-test' }) as never)
   on('session.turns', () => ({ value: 1 }) as never)
-  on('session.messages', () => ({ value: [] }) as never)
+  on('session.messages', (_, e) => ({ value: opts.rows?.(e as never) ?? [] }) as never)
   on('turn.complete', () => ({ text: '' }) as never)
   on('tool.register', (_, e) => {
     registered.push(e as never)
