@@ -82,10 +82,15 @@ export function refName(ref: ThemeRef, mine: MineEntry[]): string {
   return ref.name ?? mine.find(m => m.seed === ref.seed)?.name ?? `From ${ref.seed}`
 }
 
+/** The look with its theme taken off: background, message style and sound stay. */
+function withoutTheme(current: Look | null): Look {
+  const { preset: _preset, seed: _seed, colors: _colors, ...rest } = current ?? { v: 1 as const }
+  return { ...rest, v: 1 }
+}
+
 /** The look with its theme swapped: background, message style and sound stay. */
 export function lookFor(current: Look | null, ref: ThemeRef): Look {
-  const { preset: _preset, seed: _seed, colors: _colors, ...rest } = current ?? { v: 1 as const }
-  return { ...rest, v: 1, ...(ref.kind === 'library' ? { preset: ref.id } : { seed: ref.seed }) }
+  return { ...withoutTheme(current), ...(ref.kind === 'library' ? { preset: ref.id } : { seed: ref.seed }) }
 }
 
 /** Which ref the stored look is showing, if it is a theme. */
@@ -139,6 +144,14 @@ export async function applyRef($: EngineInterface, ref: ThemeRef): Promise<Apply
   if ('error' in result) return result
   const keys = [refKey(ref), ...recent.map(refKey).filter(key => key !== refKey(ref))].slice(0, MAX_RECENT)
   await $.store.set('recent', keys)
+  return result
+}
+
+/** Back to the app's own colours (App default): the rest of the look stays, and with nothing left it goes. */
+export async function applyDefault($: EngineInterface): Promise<ApplyResult> {
+  const rest = withoutTheme(loadLook(await $.store.get('look')))
+  const result = await changeLook($, Object.keys(rest).length > 1 ? rest : null)
+  await note($, 'error' in result ? `Couldn't go back to the app's own colours: ${result.error}` : "Back to the app's own colours")
   return result
 }
 

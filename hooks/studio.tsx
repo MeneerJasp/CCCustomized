@@ -8,6 +8,7 @@ import { FAMILIES, FAMILY_NAMES, THEMES, themeById, themeColors } from './librar
 import { parseColor, themeFromColor } from './palette'
 import { bannerSvg, previewSvg, swatches } from './preview'
 import {
+  applyDefault,
   applyDraft,
   applyRef,
   currentRef,
@@ -144,6 +145,16 @@ const colorsOf = (ref: ThemeRef): LookColors | null => {
   return entry ? themeColors(entry) : null
 }
 
+/** A card in the grid: a theme, or App default (no ref), which takes the theme off. */
+type Card = Omit<Item, 'ref'> & { ref: ThemeRef | null }
+
+// App default's picture: the app's own dark grey with its clay accent. Built once: a palette takes ~50 ms.
+let appColors: LookColors | undefined
+const appDefault = (): Card => {
+  appColors ??= themeFromColor('#d97757', { label: 'App default' })
+  return { ref: null, key: 'default', name: 'App default', family: 'mine', colors: appColors, canFavourite: false }
+}
+
 const EMPTY: Record<StudioTab, string> = {
   all: 'No themes here.',
   fav: 'No favourites yet: press ☆ on a card.',
@@ -222,17 +233,21 @@ export function registerStudio(on: On): void {
     const width = `${Math.floor(100 / across)}%`
     // Browsing everything shows two rows until Show all; a search, tab or family shows every match.
     const isBrowsing = query.trim() === '' && tab === 'all' && family === null
-    const canFold = isBrowsing && found.length > across * 2
-    const items = canFold && !open.all ? found.slice(0, across * 2) : found
-    const grid: Item[][] = []
+    const cards: Card[] = isBrowsing ? [appDefault(), ...found] : found
+    const canFold = isBrowsing && cards.length > across * 2
+    const items = canFold && !open.all ? cards.slice(0, across * 2) : cards
+    const grid: Card[][] = []
     for (let i = 0; i < items.length; i += across) grid.push(items.slice(i, i + across))
 
     // Room inside one card for its label: the card's share of the width, less its border, padding and gap.
     const cardColumns = Math.floor((e.viewport?.columns ?? 100) / across) - 6
-    const card = (item: Item) => {
-      const isApplied = currentKey === refKey(item.ref)
+    const card = (item: Card) => {
+      const ref = item.ref
+      // App default is applied while the look holds no theme at all (no preset, seed or colours of its own).
+      const isApplied = ref === null ? current === null && look?.colors === undefined : currentKey === refKey(ref)
+      const apply = () => (ref === null ? applyDefault($) : applyRef($, ref))
       const accent = item.colors.roles?.accent
-      const family = item.family === 'mine' ? 'mine' : FAMILY_NAMES[item.family].toLowerCase()
+      const family = ref === null ? "the app's own" : item.family === 'mine' ? 'mine' : FAMILY_NAMES[item.family].toLowerCase()
       // A theme made for one mode says so: applying it changes the app's light or dark.
       const tag = item.colors.only === 'dark' ? 'dark only' : item.colors.only === 'light' ? 'light only' : family
       // ✓, the name, the tag and the star: the tag gives way first when the card is too narrow.
@@ -244,12 +259,28 @@ export function registerStudio(on: On): void {
           width={width}
           borderStyle={isApplied ? 'bold' : 'round'}
           paddingX={1}
+          position="relative"
           {...(isApplied ? { borderColor: accent } : {})}
-          hover={{ borderColor: accent }}
+          hover={{ scope: `card-${item.key}`, borderColor: accent }}
         >
-          {picture(el, canDraw, item.colors, `${item.name} theme preview`)}
+          {picture(el, canDraw, item.colors, ref === null ? 'App default preview' : `${item.name} theme preview`)}
+          {canDraw && (
+            // The picture itself cannot be pressed (a Button holds only text), so hovering the card shows Apply over it.
+            <Box
+              key={`over:${item.key}`}
+              display="none"
+              position="absolute"
+              top={2}
+              left={0}
+              right={0}
+              justifyContent="center"
+              hover={{ scope: `card-${item.key}`, display: 'flex' }}
+            >
+              <Button key={`over-apply:${item.key}`} label="Apply" variant="primary" onPress={apply} />
+            </Box>
+          )}
           <Box flexDirection="row" justifyContent="space-between">
-            <Button key={`apply:${item.key}`} plain onPress={() => applyRef($, item.ref)}>
+            <Button key={ref === null ? 'apply-default' : `apply:${item.key}`} plain onPress={apply}>
               {isApplied ? '✓ ' : ''}
               <Text bold>{item.name}</Text> <Text dimColor>{familyLabel}</Text>
             </Button>

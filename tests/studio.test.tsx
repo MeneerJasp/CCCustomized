@@ -329,7 +329,9 @@ test('the gallery shows two rows until Show all; a search shows every match', as
   world(on)
   await start($)
   const ui = await openStudio($, { columns: 130 })
-  expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('apply:'))).toHaveLength(8)
+  // Two rows of four: App default, then seven themes.
+  expect(await ui.find({ key: 'apply-default' })).toBeDefined()
+  expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('apply:'))).toHaveLength(7)
   await ui.press({ key: 'show-all' })
   expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('apply:'))).toHaveLength(34)
   await ui.press({ key: 'show-all' })
@@ -483,5 +485,60 @@ test('the whole studio sits in one frame in the accent colour', async ($, on) =>
   await start($)
   const ui = await openStudio($)
   expect((await ui.find({ key: 'studio-frame' }))?.props).toMatchObject({ borderColor: themeColors(themeById('ember')!).roles?.accent })
+  await ui.unmount()
+})
+
+// ── From the live check: App default, and Apply on hover ─────────────────────────────────────────
+
+test('App default comes first, takes the theme off and keeps background and style; Undo brings it back', async ($, on) => {
+  const look = { v: 1, preset: 'ocean', backdrop: { scene: 'ccc-tide' }, style: { Text: { fontSize: 16 } } }
+  const { stored } = world(on, { look })
+  await start($)
+  const ui = await openStudio($)
+  const keys = (await ui.findAll({ type: 'Button' })).map(b => b.key ?? '')
+  expect(keys.find(k => k === 'apply-default' || k.startsWith('apply:'))).toBe('apply-default')
+  await ui.press({ key: 'apply-default' })
+  expect(stored.look).toEqual({ v: 1, backdrop: { scene: 'ccc-tide' }, style: { Text: { fontSize: 16 } } })
+  expect(await ui.find({ text: /app's own colours/ })).toBeDefined()
+  expect((await ui.find({ key: 'apply-default' }))?.text).toContain('✓')
+  await ui.press({ key: 'undo' })
+  expect(stored.look).toEqual(look)
+  await ui.unmount()
+})
+
+test('App default with nothing else in the look removes the look', async ($, on) => {
+  const { stored } = world(on, { look: { v: 1, preset: 'ocean' } })
+  await start($)
+  const ui = await openStudio($)
+  await ui.press({ key: 'apply-default' })
+  expect(stored.look).toBeUndefined()
+  await ui.unmount()
+})
+
+test('App default shows only while browsing everything', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openStudio($)
+  await ui.press({ key: 'fam:cool' })
+  expect(await ui.find({ key: 'apply-default' })).toBeUndefined()
+  await ui.unmount()
+})
+
+// The kit leaves `hover` out of what it finds (it still validates it), so the reveal itself is checked live.
+test('each card holds a hidden Apply over its picture, revealed on hover, which applies it', async ($, on) => {
+  const { stored } = world(on)
+  await start($)
+  const ui = await openStudio($)
+  expect((await ui.find({ key: 'over:ember' }))?.props).toMatchObject({ display: 'none', position: 'absolute' })
+  await ui.press({ key: 'over-apply:ember' })
+  expect(presetOf(stored)).toBe('ember')
+  await ui.unmount()
+})
+
+test('the terminal has no hover Apply: its cards apply by name', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openStudio($, { surface: 'terminal' })
+  expect(await ui.find({ key: 'over-apply:ember' })).toBeUndefined()
   await ui.unmount()
 })
