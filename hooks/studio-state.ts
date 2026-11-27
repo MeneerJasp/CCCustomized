@@ -93,16 +93,17 @@ async function tryApply($: EngineInterface, look: Look | null): Promise<ApplyRes
 }
 
 /** Applies a theme to the whole app: the look before it goes on the undo stack, the theme to the front of recent. */
-export async function applyRef($: EngineInterface, ref: ThemeRef): Promise<void> {
+export async function applyRef($: EngineInterface, ref: ThemeRef): Promise<ApplyResult> {
   const before = loadLook(await $.store.get('look'))
   const { mine, recent } = await readStudio($)
   const name = refName(ref, mine)
   const result = await tryApply($, lookFor(before, ref))
   await note($, say(result, name))
-  if ('error' in result) return
+  if ('error' in result) return result
   await update($, undoAtom, stack => [...stack, before].slice(-MAX_UNDO))
   const keys = [refKey(ref), ...recent.map(refKey).filter(key => key !== refKey(ref))].slice(0, MAX_RECENT)
   await $.store.set('recent', keys)
+  return result
 }
 
 /** Steps back one change made in this session. */

@@ -66,7 +66,9 @@ test('get on first run answers defaults, presets and scenes', async ($, on) => {
   const ran = await look($, { action: 'get' })
   const answer = JSON.parse(String(ran.result))
   expect(answer).toMatchObject({ look: null, controlledBy: [], pending: false })
-  expect(answer.presets).toHaveLength(34)
+  expect(answer.themes).toHaveLength(34)
+  expect(answer.themes[0]).toEqual({ id: 'fjord', name: 'Fjord', family: 'cool' })
+  expect(answer.mine).toEqual([])
   expect(answer.scenes).toEqual(['ccc-aurora', 'ccc-tide', 'ccc-drift', 'ccc-custom'])
 })
 
@@ -177,4 +179,48 @@ test('after apply now, a later set applies straight away', WITH_OTHER, async ($,
   const ran = await look($, { action: 'set', look: { v: 1, preset: 'forest' }, merge: false })
   expect(ran.result).toContain('Applied')
   expect(seen.length).toBe(before + 1)
+})
+
+// ── The theme library and colour themes through the tool (Task 8) ───────────────────────────────
+
+test('a seed must be #rrggbb through the tool; a valid one applies a whole theme', async ($, on) => {
+  const { seen, stored } = engine(on)
+  await start($)
+  expect(await look($, { action: 'set', look: { v: 1, seed: 'teal' } })).toMatchObject({ isError: true, result: expect.stringContaining('a colour like #2f5d8c') })
+  const ran = await look($, { action: 'set', look: { v: 1, seed: '#008080' } })
+  expect(ran.result).toContain('Applied')
+  expect(seen.at(-1)).toMatchObject({ by: 'cccustomized', args: { colors: { label: 'From #008080' } } })
+  expect((stored.look as { seed?: string }).seed).toBe('#008080')
+})
+
+test('switching from a colour theme to a library theme replaces it cleanly', async ($, on) => {
+  const { stored } = engine(on, { look: { v: 1, seed: '#008080', style: { Text: { fontSize: 15 } } } })
+  await start($)
+  expect((await look($, { action: 'set', look: { v: 1, preset: 'fjord' } })).isError).toBeUndefined()
+  expect(stored.look).toEqual({ v: 1, preset: 'fjord', style: { Text: { fontSize: 15 } } })
+})
+
+test('a theme change made through the tool can be undone in the studio', async ($, on) => {
+  const { stored } = engine(on, { look: { v: 1, preset: 'ocean' } })
+  await start($)
+  await look($, { action: 'set', look: { v: 1, preset: 'fjord' } })
+  const ui = await $.ui.mount({
+    plugin: 'cccustomized',
+    surface: 'desktop',
+    component: 'Pane',
+    requestId: 'cccustomized-customize',
+    props: { title: 'Themes', isFocused: true, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} },
+  })
+  await ui.press({ key: 'undo' })
+  expect((stored.look as { preset?: string }).preset).toBe('ocean')
+  await ui.unmount()
+})
+
+test('the tool description names the themes by family and explains seed', async ($, on) => {
+  const { registered } = engine(on)
+  await start($)
+  const text = registered.find(t => t.name === 'look')?.description ?? ''
+  expect(text).toContain('Cool: fjord')
+  expect(text).toContain('seed')
+  expect(text.length).toBeLessThan(4096)
 })

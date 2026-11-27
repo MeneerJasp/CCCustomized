@@ -6,7 +6,8 @@ import { hasFullRights, loadBlocks, MAX_BLOCKS, MAX_PER_MOD, removeBlock, setBlo
 import { EXAMPLE_BLOCKS, EXAMPLE_LOOKS } from './examples'
 import { PLACES, validateLayout } from './layout'
 import { loadLook, mergeLook, validateLook } from './look'
-import { THEMES } from './library'
+import { FAMILIES, FAMILY_NAMES, THEMES } from './library'
+import { applyRef, lookFor, readStudio } from './studio-state'
 import { SCENES } from './scenes'
 import { applyAndSave, applyLook, type ApplyResult, controlledBy } from './theme'
 
@@ -35,7 +36,8 @@ Actions:
 
 Look fields (all optional except v):
 - v: 1
-- preset: a theme id: ${THEMES.map(t => t.id).join(' | ')} (a base; other fields override it). Or seed: "#rrggbb", a whole theme from one colour.
+- preset: one of the 34 themes (both light and dark): ${FAMILIES.map(f => `${FAMILY_NAMES[f]}: ${THEMES.filter(t => t.family === f).map(t => t.id).join(', ')}`).join('; ')}.
+- seed: "#rrggbb", a whole theme (both modes) made from that one colour. Use preset or seed, not both; colors then fine-tunes on top.
 - colors: { label, roles: {accent,danger,success,warning,pro: "#rrggbb"}, light|dark: { anchors: {surface-0..surface-3, text-primary, text-secondary, text-muted: "#rrggbb"}, git: {added,removed,modified,merged,closed,conflicting,draft} }, only: light|dark, codeTheme: {light,dark}, contrast: "more" }. surface-0 is the page and the darkest surface in both modes; text-primary needs strong contrast or Desktop won't paint the palette.
 - backdrop: exactly one of {color}, {gradient}, {vector}, or {scene: ${SCENE_NAMES.join(' | ')}, glass: {blur 0–64, opacity 0–1, tint "#rrggbb"} | false}. ccc-custom needs svg: pure vector SVG text (max 131072 chars; no images, scripts, links, url() except url(#id), fonts or data). Animate with slow CSS in its own <style>.
 - style: parts Text, Heading (type only), UserMessage, AssistantMessage (type, box, rotate; one rule or a list of up to 4), ToolUse (box, color, fontFamily). Type: color, fontFamily ["sans"|"serif"|"mono"|"code"|"cursive"], fontSize 11–28, fontWeight regular|medium|semibold|bold, italic, letterSpacing −1–4, lineHeight 12–48 (≥ fontSize). Box: backgroundColor, fill, radius 0–64 (or four), borderColor, borderWidth 0–8, shadow {x,y,blur,color}|"none", padding 0–48 (paddingX/Y/Top/Right/Bottom/Left). rotate −3–3.
@@ -102,7 +104,8 @@ export function registerTools(on: On): void {
       case 'get':
         return answer({
           look: loadLook(await $.store.get('look')),
-          presets: THEMES.map(t => t.id),
+          themes: THEMES.map(t => ({ id: t.id, name: t.name, family: t.family })),
+          mine: (await readStudio($)).mine,
           scenes: SCENE_NAMES,
           controlledBy: controlledBy(await read($, othersAtom)),
           pending: await read($, pendingAtom),
@@ -111,8 +114,16 @@ export function registerTools(on: On): void {
       case 'set': {
         const given = validateLook(input.look)
         if (!given.ok) return refuse(`look.${given.error}`)
+        const ref = given.value.preset !== undefined ? ({ kind: 'library', id: given.value.preset } as const) : given.value.seed !== undefined ? ({ kind: 'seed', seed: given.value.seed } as const) : null
+        // A theme on its own goes the studio's way: undoable there, and listed under Recent.
+        if (ref !== null && input.merge !== false && Object.keys(given.value).every(key => key === 'v' || key === 'preset' || key === 'seed')) {
+          const result = await applyRef($, ref)
+          return 'error' in result ? refuse(result.error) : answer(say(result, 'Applied.'))
+        }
         const stored = loadLook(await $.store.get('look'))
-        const merged = input.merge === false || stored === null ? given.value : mergeLook(stored, given.value)
+        // A new preset or seed replaces the stored theme rather than merging with it.
+        const base = stored !== null && ref !== null ? lookFor(stored, ref) : stored
+        const merged = input.merge === false || base === null ? given.value : mergeLook(base, given.value)
         const checked = validateLook(merged)
         if (!checked.ok) return refuse(`look.${checked.error}`)
         const result = await applyAndSave($, checked.value)
