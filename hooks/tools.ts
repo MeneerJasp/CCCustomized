@@ -1,7 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import type { Look, Others } from '../types'
+import type { Look, Others, Place } from '../types'
+import { hasFullRights, loadBlocks, MAX_BLOCKS, MAX_PER_MOD, removeBlock, setBlockData, upsertBlock } from './blocks'
+import { PLACES, validateLayout } from './layout'
 import { loadLook, mergeLook, validateLook } from './look'
 import { PRESETS } from './presets'
 import { SCENES } from './scenes'
@@ -53,9 +55,36 @@ const LOOK_SCHEMA = {
   required: ['action'],
 }
 
+const BLOCKS_DESCRIPTION = `Add, change and remove dashboard blocks. A block is data, not code: a title, a layout and where its content comes from. Content is checked before it is shown.
+
+Actions:
+- {"action":"get"}: the blocks and where each is placed.
+- {"action":"upsert","block":{...},"place":"dashboard"}: add or replace a block; place is dashboard (sidebar), float (a second panel; floating where the app supports it), band (one row above the message box) or status (the status line).
+- {"action":"set_data","id":"...","data":{...}}: update a manual block's content (cheap; use this for refreshes).
+- {"action":"remove","id":"..."}
+
+Block: { id: 1–32 of a-z 0-9 -, title: ≤64 chars, layout: stat | list | progress | text, source, data?, perProject? }
+- source: context (context-window fill), limits (5-hour and weekly usage), cost (session cost), model, branch (git), turns, tools (tool calls this session), clock (updates each minute), or manual (content you supply).
+- data (manual only): stat {value ≤64, label ≤64}; list {items: ≤20 × ≤200 chars}; progress {progress 0–1, label}; text {text: Markdown ≤2000 chars}.
+- perProject: true keeps a manual block's data separately for each project folder (for example open PRs per repository).
+At most ${MAX_BLOCKS} blocks. To fill a manual block, gather the information with your normal tools first, then set_data.`
+
+const BLOCKS_SCHEMA = {
+  type: 'object',
+  properties: {
+    action: { type: 'string', enum: ['get', 'upsert', 'remove', 'set_data'] },
+    block: { type: 'object' },
+    place: { type: 'string', enum: [...PLACES] },
+    id: { type: 'string' },
+    data: { type: 'object' },
+  },
+  required: ['action'],
+}
+
 /** Registers the tools. Called from the one session.start hook. */
 export async function startTools($: EngineInterface): Promise<void> {
   await $.tool.register({ name: 'look', description: LOOK_DESCRIPTION, inputSchema: LOOK_SCHEMA })
+  await $.tool.register({ name: 'blocks', description: BLOCKS_DESCRIPTION, inputSchema: BLOCKS_SCHEMA })
 }
 
 async function saveLook($: EngineInterface, look: Look | null): Promise<void> {
@@ -111,4 +140,36 @@ export function registerTools(on: On): void {
         return refuse('action: one of get, set, reset, apply_now')
     }
   }).catch(() => refuse('internal error; the look was not changed.'))
+
+  // Claude may change any block; a code block (another mod) only the blocks it owns, and sees only those.
+  on('tool.run', { tool: 'mcp__cccustomized__blocks' as never }, async ($, e, next) => {
+    const caller = callerOf(next)
+    const input = e as unknown as { action?: unknown; block?: unknown; place?: unknown; id?: unknown; data?: unknown }
+    if (input.place !== undefined && !PLACES.includes(input.place as Place)) return refuse(`place: one of ${PLACES.join(', ')}`)
+    switch (input.action) {
+      case 'get': {
+        const all = loadBlocks(await $.store.get('blocks'))
+        const layout = validateLayout(await $.store.get('layout'), all)
+        const visible = all.filter(b => hasFullRights(caller) || b.owner === caller)
+        return answer({
+          blocks: visible.map(b => ({ ...b, place: layout.place[b.id] })),
+          limits: { blocks: MAX_BLOCKS, perCodeBlock: MAX_PER_MOD },
+        })
+      }
+      case 'upsert': {
+        const saved = await upsertBlock($, input.block, caller, input.place as Place | undefined)
+        return saved.ok ? answer(`Saved block ${saved.value.id}.`) : refuse(saved.error)
+      }
+      case 'remove': {
+        const removed = await removeBlock($, String(input.id), caller)
+        return removed.ok ? answer(`Removed block ${String(input.id)}.`) : refuse(removed.error)
+      }
+      case 'set_data': {
+        const updated = await setBlockData($, String(input.id), input.data, caller)
+        return updated.ok ? answer(`Updated block ${updated.value.id}.`) : refuse(updated.error)
+      }
+      default:
+        return refuse('action: one of get, upsert, remove, set_data')
+    }
+  }).catch(() => refuse('internal error; no block was changed.'))
 }

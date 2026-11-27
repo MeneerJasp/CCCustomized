@@ -1,0 +1,97 @@
+import { mock } from 'claude-code/testing'
+import type { On, Register } from 'claude-code'
+
+// Shared test plumbing: the world beneath the plugins, answered from memory the test can read back.
+
+export type Seen = { op: 'set' | 'clear'; by: string; args?: Record<string, unknown> }
+
+export const world = (on: On, store: Record<string, unknown> = {}, opts: { root?: () => string | null } = {}) => {
+  const seen: Seen[] = []
+  const registered: { name: string; description: string }[] = []
+  const logs: string[] = []
+  const stored: Record<string, unknown> = JSON.parse(JSON.stringify(store))
+  const opened: string[] = []
+  const closed: string[] = []
+  const status: (string | undefined)[] = []
+  on('store.get', (_, e) => ({ value: stored[(e as { key: string }).key] }) as never)
+  on('store.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    stored[key] = JSON.parse(JSON.stringify(value))
+    return { value: undefined } as never
+  })
+  on('store.delete', (_, e) => {
+    delete stored[(e as { key: string }).key]
+    return { value: undefined } as never
+  })
+  on('store.keys', () => ({ value: Object.keys(stored) }) as never)
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.cwd', () => ({ value: opts.root?.() ?? '/work' }) as never)
+  on('vcs.detect', () => {
+    const root = opts.root?.() ?? '/work'
+    return { vcs: 'git', root, mainRoot: null, revision: null, branch: 'main', defaultBranch: 'main', remote: null } as never
+  })
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000, percent: 42 }, rateLimits: [] } }) as never)
+  on('session.model', () => ({ value: 'claude-test' }) as never)
+  on('session.turns', () => ({ value: 1 }) as never)
+  on('session.messages', () => ({ value: [] }) as never)
+  on('turn.complete', () => ({ text: '' }) as never)
+  on('tool.register', (_, e) => {
+    registered.push(e as never)
+    return { value: { tool: `mcp__cccustomized__${(e as { name: string }).name}` } } as never
+  })
+  on('command.register', (_, e) => ({ value: { command: (e as { name: string }).name } }) as never)
+  on('ui.open', (_, e) => {
+    opened.push((e as { id: string }).id)
+    return { value: { isPlaced: true } } as never
+  })
+  on('ui.close', (_, e) => {
+    closed.push((e as { id: string }).id)
+    return { value: undefined } as never
+  })
+  on('ui.status', (_, e) => {
+    status.push((e as { text?: string }).text)
+    return { value: undefined } as never
+  })
+  on('ui.log', (_, e) => {
+    logs.push(String((e as { text?: string }).text))
+    return { value: undefined } as never
+  })
+  on('theme.set', (_, e, next) => {
+    seen.push({ op: 'set', by: next.origin.plugin, args: e as unknown as Record<string, unknown> })
+    return { value: { isDrawn: true, requestId: 't' } }
+  })
+  on('theme.clear', (_, e, next) => {
+    seen.push({ op: 'clear', by: next.origin.plugin })
+    return { value: { isDrawn: false, reason: 'cleared' } }
+  })
+  return { seen, registered, logs, stored, opened, closed, status, clock: undefined as ReturnType<typeof mock.clock> | undefined }
+}
+
+type Engine$ = { session: { start: (e: never) => Promise<unknown> }; tool: { call: (e: never) => Promise<unknown> } }
+
+export const start = ($: Engine$) => $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true } as never)
+
+export type ToolAnswer = { result?: string; isError?: true }
+
+export const blocks = async ($: Engine$, input: Record<string, unknown>) =>
+  (await $.tool.call({ tool: 'mcp__cccustomized__blocks', ...input } as never)) as ToolAnswer
+
+/** A code-block mod named `code-mod`: the test drives it with `$.tool.call({ tool: 'Mod', args })`; it logs what it got. */
+export const codeMod: Register = on => {
+  on('tool.call', { tool: 'Mod' as never }, async ($, e) => {
+    const ran = await $.tool.call({ tool: 'mcp__cccustomized__blocks', ...(e as unknown as { args: object }).args } as never)
+    $.ui.log(`mod got ${JSON.stringify(ran)}`)
+    return { result: 'done' }
+  })
+}
+export const WITH_MOD = { plugins: [{ name: 'code-mod', register: codeMod }] }
+export const asMod = ($: Engine$, args: Record<string, unknown>) => $.tool.call({ tool: 'Mod', args } as never)
+
+export const stat = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  title: `Block ${id}`,
+  layout: 'stat',
+  source: 'manual',
+  data: { value: '1' },
+  ...extra,
+})
