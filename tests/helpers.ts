@@ -124,14 +124,17 @@ export const stat = (id: string, extra: Record<string, unknown> = {}) => ({
 
 type Surface = 'terminal' | 'desktop' | 'vscode' | 'mobile'
 
-/** /customize's output row in the conversation (studio-<n> is the nth run), as a surface asks to draw it. */
+/**
+ * /customize's output row in the conversation (studio-<n> is the nth run), as a surface asks to draw it: the
+ * app hands the text with the names of the plugins hooking the command in front (seen live on desktop).
+ */
 export const studioRow = <S extends Surface>(id: string, surface: S, columns = 100, command = 'customize') =>
   ({
     plugin: 'cccustomized',
     surface,
     component: 'CommandOutput',
     requestId: `row-${id}`,
-    props: { command, args: '', text: `Theme studio ${id.replace('studio-', '')}`, isErrored: false },
+    props: { command, args: '', text: `cccustomized+other: Theme studio ${id.replace('studio-', '')}`, isErrored: false },
     viewport: { columns, rows: 60 },
   }) as const
 

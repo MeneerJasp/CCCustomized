@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { readStudio } from '../hooks/studio-state'
+import { readStudio, studioRowId } from '../hooks/studio-state'
 import type { Look, MineEntry } from '../types'
 import { customize, openStudio, start, studioRow, world } from './helpers'
 
@@ -289,6 +289,13 @@ test('Done folds the studio to one line, and Open themes unfolds it', async ($, 
   await ui.press({ key: 'reopen:studio-1' })
   expect(await ui.find({ key: 'undo' })).toBeDefined()
   await ui.unmount()
+})
+
+test('the studio row is known with or without the plugin names the app puts in front', () => {
+  expect(studioRowId('Theme studio 3')).toBe('studio-3')
+  expect(studioRowId('cccustomized: Theme studio 3')).toBe('studio-3')
+  expect(studioRowId('cccustomized+other: Theme studio 12')).toBe('studio-12')
+  expect(studioRowId('cccustomized: the studio could not open.')).toBeNull()
 })
 
 test('a second /customize folds the first and draws a new one at the end', async ($, on) => {

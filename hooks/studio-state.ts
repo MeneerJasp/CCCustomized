@@ -29,9 +29,12 @@ export async function openStudio($: EngineInterface): Promise<string> {
   return `Theme studio ${rows.count + 1}`
 }
 
-/** The studio row an output text names (`Theme studio 3` is `studio-3`), or null for any other text. */
+/**
+ * The studio row an output text names (`Theme studio 3` is `studio-3`), or null for any other text. The app
+ * puts the names of the plugins hooking the command in front (`cccustomized+other: Theme studio 3`).
+ */
 export const studioRowId = (text: string): string | null => {
-  const n = /^Theme studio (\d+)$/.exec(text)?.[1]
+  const n = /(?:^|: )Theme studio (\d+)$/.exec(text)?.[1]
   return n === undefined ? null : `studio-${n}`
 }
 
