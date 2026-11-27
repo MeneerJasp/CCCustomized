@@ -524,18 +524,19 @@ test('App default shows only while browsing everything', async ($, on) => {
   await ui.unmount()
 })
 
-// The kit leaves `hover` out of what it finds (it still validates it), so the reveal itself is checked live.
-test('each card holds a hidden Apply over its picture, revealed on hover, which applies it', async ($, on) => {
+// A Button holds only text, so the picture cannot be one: a blank Button lies over it (seen live: the desktop draws
+// a Button's label and its text in full colour, so it carries no letters at all).
+test("clicking a card's picture applies it: a blank button covers the picture", async ($, on) => {
   const { stored } = world(on)
   await start($)
   const ui = await openStudio($)
-  expect((await ui.find({ key: 'over:ember' }))?.props).toMatchObject({ display: 'none', position: 'absolute' })
+  expect((await ui.find({ key: 'over-apply:ember' }))?.text.trim()).toBe('')
   await ui.press({ key: 'over-apply:ember' })
   expect(presetOf(stored)).toBe('ember')
   await ui.unmount()
 })
 
-test('the terminal has no hover Apply: its cards apply by name', async ($, on) => {
+test('the terminal has no button over the picture: its cards apply by name', async ($, on) => {
   world(on)
   await start($)
   const ui = await openStudio($, { surface: 'terminal' })

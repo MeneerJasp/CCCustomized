@@ -259,25 +259,23 @@ export function registerStudio(on: On): void {
           width={width}
           borderStyle={isApplied ? 'bold' : 'round'}
           paddingX={1}
-          position="relative"
           {...(isApplied ? { borderColor: accent } : {})}
-          hover={{ scope: `card-${item.key}`, borderColor: accent }}
+          hover={{ borderColor: accent }}
         >
-          {picture(el, canDraw, item.colors, ref === null ? 'App default preview' : `${item.name} theme preview`)}
-          {canDraw && (
-            // The picture itself cannot be pressed (a Button holds only text), so hovering the card shows Apply over it.
-            <Box
-              key={`over:${item.key}`}
-              display="none"
-              position="absolute"
-              top={2}
-              left={0}
-              right={0}
-              justifyContent="center"
-              hover={{ scope: `card-${item.key}`, display: 'flex' }}
-            >
-              <Button key={`over-apply:${item.key}`} label="Apply" variant="primary" onPress={apply} />
+          {canDraw ? (
+            // A Button holds only text, so the picture cannot be one: a blank Button lies over it, stretched to the
+            // picture's height by the row and padded past its width (cut to it), so a click anywhere applies. Blank
+            // because the desktop draws a Button's label and text in full colour; the name below is the named control.
+            <Box key={`pic:${item.key}`} position="relative">
+              {picture(el, canDraw, item.colors, ref === null ? 'App default preview' : `${item.name} theme preview`)}
+              <Box key={`over:${item.key}`} position="absolute" top={0} left={0} right={0} bottom={0} flexDirection="row" alignItems="stretch" overflow="hidden">
+                <Button key={`over-apply:${item.key}`} plain onPress={apply}>
+                  <Text wrap="clip">{String.fromCharCode(0xa0).repeat(160)}</Text>
+                </Button>
+              </Box>
             </Box>
+          ) : (
+            picture(el, canDraw, item.colors, `${item.name} theme preview`)
           )}
           <Box flexDirection="row" justifyContent="space-between">
             <Button key={ref === null ? 'apply-default' : `apply:${item.key}`} plain onPress={apply}>
