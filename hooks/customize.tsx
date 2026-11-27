@@ -6,7 +6,7 @@ import { removeBlock } from './blocks'
 import { setEditing } from './edit'
 import { DASHBOARD } from './layout'
 import { loadLook, validateLook } from './look'
-import { PRESETS } from './presets'
+import { THEMES } from './library'
 import { SCENE_ALT, SCENES } from './scenes'
 import { type ApplyResult, applyAndSave, applyLook, controlledBy } from './theme'
 
@@ -147,7 +147,7 @@ export function registerCustomize(on: On): void {
           key="preset"
           label="Colours"
           value={look?.preset ?? 'none'}
-          options={[{ label: "The app's own", value: 'none' }, ...Object.entries(PRESETS).map(([value, p]) => ({ label: p.colors?.label ?? value, value }))]}
+          options={[{ label: "The app's own", value: 'none' }, ...THEMES.map(t => ({ label: t.name, value: t.id }))]}
           onSelect={(value: string) => pick($, l => (value === 'none' ? without(l, 'preset') : { ...l, preset: value }))}
         />
         <Select

@@ -74,6 +74,8 @@ export type Tuning = {
   greySat?: number
   anchors?: { light?: Record<string, string>; dark?: Record<string, string> }
   roles?: Partial<Record<RoleName, string>>
+  /** Stronger borders and focus rings, as a high-contrast theme needs. */
+  contrast?: 'more'
 }
 
 // Lightness ladders shared by every theme. Surfaces step up from the page; text keeps a wide gap to them.
@@ -111,5 +113,6 @@ export function themeFromColor(seed: string, tuning: Tuning = {}): LookColors {
     ...(tuning.only !== 'light' ? { dark: { anchors: dark } } : {}),
     ...(tuning.only !== 'dark' ? { light: { anchors: light } } : {}),
     ...(tuning.only !== undefined ? { only: tuning.only } : {}),
+    ...(tuning.contrast !== undefined ? { contrast: tuning.contrast } : {}),
   }
 }

@@ -66,7 +66,7 @@ test('get on first run answers defaults, presets and scenes', async ($, on) => {
   const ran = await look($, { action: 'get' })
   const answer = JSON.parse(String(ran.result))
   expect(answer).toMatchObject({ look: null, controlledBy: [], pending: false })
-  expect(answer.presets).toHaveLength(6)
+  expect(answer.presets).toHaveLength(34)
   expect(answer.scenes).toEqual(['ccc-aurora', 'ccc-tide', 'ccc-drift', 'ccc-custom'])
 })
 

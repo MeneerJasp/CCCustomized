@@ -6,7 +6,7 @@ import { hasFullRights, loadBlocks, MAX_BLOCKS, MAX_PER_MOD, removeBlock, setBlo
 import { EXAMPLE_BLOCKS, EXAMPLE_LOOKS } from './examples'
 import { PLACES, validateLayout } from './layout'
 import { loadLook, mergeLook, validateLook } from './look'
-import { PRESETS } from './presets'
+import { THEMES } from './library'
 import { SCENES } from './scenes'
 import { applyAndSave, applyLook, type ApplyResult, controlledBy } from './theme'
 
@@ -35,7 +35,7 @@ Actions:
 
 Look fields (all optional except v):
 - v: 1
-- preset: ${Object.keys(PRESETS).join(' | ')} (a base; other fields override it)
+- preset: a theme id: ${THEMES.map(t => t.id).join(' | ')} (a base; other fields override it). Or seed: "#rrggbb", a whole theme from one colour.
 - colors: { label, roles: {accent,danger,success,warning,pro: "#rrggbb"}, light|dark: { anchors: {surface-0..surface-3, text-primary, text-secondary, text-muted: "#rrggbb"}, git: {added,removed,modified,merged,closed,conflicting,draft} }, only: light|dark, codeTheme: {light,dark}, contrast: "more" }. surface-0 is the page and the darkest surface in both modes; text-primary needs strong contrast or Desktop won't paint the palette.
 - backdrop: exactly one of {color}, {gradient}, {vector}, or {scene: ${SCENE_NAMES.join(' | ')}, glass: {blur 0–64, opacity 0–1, tint "#rrggbb"} | false}. ccc-custom needs svg: pure vector SVG text (max 131072 chars; no images, scripts, links, url() except url(#id), fonts or data). Animate with slow CSS in its own <style>.
 - style: parts Text, Heading (type only), UserMessage, AssistantMessage (type, box, rotate; one rule or a list of up to 4), ToolUse (box, color, fontFamily). Type: color, fontFamily ["sans"|"serif"|"mono"|"code"|"cursive"], fontSize 11–28, fontWeight regular|medium|semibold|bold, italic, letterSpacing −1–4, lineHeight 12–48 (≥ fontSize). Box: backgroundColor, fill, radius 0–64 (or four), borderColor, borderWidth 0–8, shadow {x,y,blur,color}|"none", padding 0–48 (paddingX/Y/Top/Right/Bottom/Left). rotate −3–3.
@@ -102,7 +102,7 @@ export function registerTools(on: On): void {
       case 'get':
         return answer({
           look: loadLook(await $.store.get('look')),
-          presets: Object.keys(PRESETS),
+          presets: THEMES.map(t => t.id),
           scenes: SCENE_NAMES,
           controlledBy: controlledBy(await read($, othersAtom)),
           pending: await read($, pendingAtom),

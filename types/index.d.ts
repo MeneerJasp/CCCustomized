@@ -28,13 +28,18 @@ export type LookBackdrop =
 
 export type Look = {
   v: 1
+  /** A library theme by id. At most one of preset and seed. */
   preset?: string
+  /** A whole theme made from this colour (#rrggbb). */
+  seed?: string
   colors?: LookColors
   backdrop?: LookBackdrop
   style?: JsonRecord
   sound?: JsonRecord
   overrideColorScheme?: 'light' | 'dark'
 }
+
+export type Family = 'warm' | 'cool' | 'neutral' | 'pastel' | 'vivid' | 'retro' | 'contrast'
 
 export type Place = 'dashboard' | 'float' | 'band' | 'status'
 export type BlockLayoutKind = 'stat' | 'list' | 'progress' | 'text'

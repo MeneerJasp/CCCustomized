@@ -2,7 +2,8 @@ import type { ThemeSetArgs } from 'claude-code'
 
 import type { Look, LookColors, LookMode } from '../types'
 import { makeColors } from './make-colors.js'
-import { PRESETS } from './presets'
+import { themeById, themeColors, THEMES } from './library'
+import { themeFromColor } from './palette'
 import { checkSceneSvg, MAX_SVG, SCENES } from './scenes'
 import { err, ok, type Result } from './result'
 
@@ -209,6 +210,9 @@ const LOOK: Record<string, Check> = {
     if (value !== 1) fail(path, 'must be 1')
   },
   preset: text(32, /^[a-z0-9-]+$/),
+  seed: (value, path) => {
+    if (typeof value !== 'string' || !RAW_HEX_6.test(value)) fail(path, 'a colour like #2f5d8c')
+  },
   colors,
   backdrop,
   style,
@@ -220,6 +224,7 @@ export function validateLook(input: unknown): Result<Look> {
   try {
     const o = fields(input, '', LOOK)
     if (o.v !== 1) fail('v', 'must be 1')
+    if (o.preset !== undefined && o.seed !== undefined) fail('seed', 'a look takes a preset or a seed, not both')
     // A plain copy: no prototypes or getters from the caller survive.
     return ok(JSON.parse(JSON.stringify(o)) as Look)
   } catch (error) {
@@ -272,13 +277,15 @@ const makeMode = (m?: LookMode) =>
  * A scene's svg stays out of the args: the Backdrop hook reads it from the stored look.
  */
 export function buildTheme(look: Look): Result<{ args: ThemeSetArgs; warnings: string[] }> {
-  let full = look
+  let base: LookColors | undefined
   if (look.preset !== undefined) {
-    const base = (PRESETS as Record<string, Look>)[look.preset]
-    if (base === undefined) return err(`preset: one of ${Object.keys(PRESETS).join(', ')}`)
-    const { preset: _preset, ...rest } = look
-    full = mergeLook(base, rest)
+    const entry = themeById(look.preset)
+    if (entry === undefined) return err(`preset: one of ${THEMES.map(t => t.id).join(', ')}`)
+    base = themeColors(entry)
+  } else if (look.seed !== undefined) {
+    base = themeFromColor(look.seed)
   }
+  const full: Look = { ...look, ...(base !== undefined || look.colors !== undefined ? { colors: mergeColors(base, look.colors) } : {}) }
   const args: Record<string, unknown> = {}
   const warnings: string[] = []
   if (full.colors) {
