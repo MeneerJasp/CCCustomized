@@ -120,12 +120,13 @@ const backdrop: Check = (value, path) => {
   else if (kind === 'gradient') fields(o, path, { gradient: blob })
   else if (kind === 'vector') fields(o, path, { vector: blob })
   else {
-    fields(o, path, { scene: text(36, /^ccc-[a-z0-9-]{1,32}$/), svg: sceneSvg, glass })
+    fields(o, path, { scene: text(36, /^ccc-[a-z0-9-]{1,32}$/), svg: sceneSvg, name: text(40), glass })
     if (o.scene === 'ccc-custom') {
       if (typeof o.svg !== 'string') fail(`${path}.svg`, 'required for ccc-custom')
     } else {
       if (!Object.hasOwn(SCENES, o.scene as string)) fail(`${path}.scene`, `one of ${[...Object.keys(SCENES), 'ccc-custom'].join(', ')}`)
       if ('svg' in o) fail(`${path}.svg`, 'only for ccc-custom')
+      if ('name' in o) fail(`${path}.name`, 'only for ccc-custom')
     }
   }
 }

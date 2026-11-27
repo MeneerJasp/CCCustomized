@@ -14,17 +14,6 @@ const backdrop = (scene: string, plugin: string) =>
     props: { scene, plugin, glass: false },
   }) as const
 
-test('there are three built-in scenes, all named ccc-', () => {
-  expect(Object.keys(SCENES).sort()).toEqual(['ccc-aurora', 'ccc-drift', 'ccc-tide'])
-})
-
-test('built-in scenes pass our check and stay small', () => {
-  for (const [name, svg] of Object.entries(SCENES)) {
-    expect({ name, problem: checkSceneSvg(svg) }).toEqual({ name, problem: null })
-    expect(svg.length).toBeLessThan(20_000)
-  }
-})
-
 test('hostile svgs are refused', () => {
   const bad = [
     '<svg><image/></svg>',
@@ -67,6 +56,12 @@ test('ccc-custom needs an svg, and built-in scenes take none', () => {
 test('our scene draws even when another mod owns the theme call', async $ => {
   const ui = await $.ui.mount(backdrop('ccc-aurora', 'other-mod'))
   expect((await ui.find({ type: 'Svg' }))?.props).toMatchObject({ source: SCENES['ccc-aurora'] })
+  await ui.unmount()
+})
+
+test('every library scene draws as its own picture', async $ => {
+  const ui = await $.ui.mount(backdrop('ccc-snow', 'cccustomized'))
+  expect((await ui.find({ type: 'Svg' }))?.props).toMatchObject({ source: SCENES['ccc-snow'], alt: expect.stringContaining('Snowflakes') })
   await ui.unmount()
 })
 

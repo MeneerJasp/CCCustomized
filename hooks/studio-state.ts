@@ -100,15 +100,22 @@ export function currentRef(look: Look | null): ThemeRef | null {
   return null
 }
 
-const say = (result: ApplyResult, name: string): string =>
+export const say = (result: ApplyResult, name: string): string =>
   'error' in result
     ? `Couldn't apply ${name}: ${result.error}`
     : result.applied
       ? `Applied ${name}${result.dropped.length > 0 ? ` (this app version can't use ${result.dropped.join(' and ')})` : ''}`
       : `Saved ${name}. ${result.by} is drawing an animated background, so it shows from your next session, or press Apply now.`
 
-async function note($: EngineInterface, text: string): Promise<void> {
+export async function note($: EngineInterface, text: string): Promise<void> {
   await update($, noticeAtom, () => text)
+}
+
+/** Puts text in an empty message box for the person to finish; over a draft they typed, says what to type instead. */
+export async function offerPrompt($: EngineInterface, text: string, hint: string): Promise<void> {
+  const isEmpty = (await $.prompt.read()).text.trim() === ''
+  const isFilled = isEmpty && (await $.prompt.fill({ text })).isFilled
+  if (!isFilled) await $.ui.toast(hint)
 }
 
 /** Applies and stores a look; the app refusing it, or failing, changes nothing. */

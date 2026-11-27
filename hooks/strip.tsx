@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { Look, MineEntry, ThemeRef } from '../types'
 import { THEMES, themeById, themeColors } from './library'
-import { applyRef, currentRef, readStudio, refKey } from './studio-state'
+import { applyRef, currentRef, offerPrompt, readStudio, refKey } from './studio-state'
 
 // The theme strip above the message box: the applied theme, then favourites, recent and the library,
 // as many as fit. A chip applies its theme (undoable in the studio); All themes opens the studio.
@@ -72,14 +72,9 @@ export async function setStrip($: EngineInterface, isOn: boolean): Promise<void>
   await $.store.set('strip', isOn ? 'on' : 'off')
 }
 
-/**
- * Hands the person /customize in the message box: a mod's own $.command.run skips its own command hook, so
- * the strip cannot open the studio itself. A draft they typed is never written over.
- */
+/** Hands the person /customize in the message box: a mod's own $.command.run skips its own command hook. */
 async function openFromStrip($: EngineInterface): Promise<void> {
-  const isEmpty = (await $.prompt.read()).text.trim() === ''
-  const isFilled = isEmpty && (await $.prompt.fill({ text: '/customize' })).isFilled
-  if (!isFilled) await $.ui.toast('Type /customize to see every theme')
+  await offerPrompt($, '/customize', 'Type /customize to see every theme')
 }
 
 /** Session start step: whether the person left the strip on. */

@@ -71,7 +71,9 @@ test('get on first run answers defaults, presets and scenes', async ($, on) => {
   expect(answer.themes).toHaveLength(34)
   expect(answer.themes[0]).toEqual({ id: 'fjord', name: 'Fjord', family: 'cool' })
   expect(answer.mine).toEqual([])
-  expect(answer.scenes).toEqual(['ccc-aurora', 'ccc-tide', 'ccc-drift', 'ccc-custom'])
+  expect(answer.backgrounds).toHaveLength(26)
+  expect(answer.backgrounds[0]).toEqual({ name: 'Northern lights', group: 'nature', backdrop: { scene: 'ccc-aurora' } })
+  expect(answer.myBackgrounds).toEqual([])
 })
 
 test('set applies and stores; merge keeps what was there', async ($, on) => {

@@ -24,7 +24,7 @@ export type LookBackdrop =
   | { color: string }
   | { gradient: unknown }
   | { vector: unknown }
-  | { scene: string; svg?: string; glass?: LookGlass }
+  | { scene: string; svg?: string; name?: string; glass?: LookGlass }
 
 export type Look = {
   v: 1
@@ -44,6 +44,10 @@ export type Family = 'warm' | 'cool' | 'neutral' | 'pastel' | 'vivid' | 'retro' 
 export type ThemeRef = { kind: 'library'; id: string } | { kind: 'seed'; seed: string; name?: string }
 export type MineEntry = { id: string; name: string; seed: string }
 export type StudioTab = 'all' | 'fav' | 'recent' | 'mine'
+export type StudioView = 'themes' | 'backgrounds'
+export type BgGroup = 'nature' | 'space' | 'cozy' | 'abstract' | 'retro' | 'still'
+/** A background Claude drew for the person, kept in My backgrounds. */
+export type MyScene = { id: string; name: string; svg: string }
 
 export type Place = 'dashboard' | 'float' | 'band' | 'status'
 export type BlockLayoutKind = 'stat' | 'list' | 'progress' | 'text'
@@ -119,6 +123,8 @@ declare module 'claude-code' {
       stripOn: boolean
       stripOffset: number
       pending: boolean
+      studioView: StudioView
+      bgGroup: BgGroup | 'mine' | null
     }
   }
 }

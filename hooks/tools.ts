@@ -8,7 +8,8 @@ import { PLACES, validateLayout } from './layout'
 import { loadLook, mergeLook, validateLook } from './look'
 import { FAMILIES, FAMILY_NAMES, THEMES } from './library'
 import { applyRef, changeLook, lookFor, readStudio } from './studio-state'
-import { SCENES } from './scenes'
+import { keepMyScene, readMyScenes } from './backgrounds'
+import { BACKGROUNDS } from './scene-library'
 import { applyAndSave, applyLook, type ApplyResult, controlledBy } from './theme'
 
 const othersAtom = atom({ plugin: 'cccustomized', key: 'others' } as const, null as Others)
@@ -24,12 +25,10 @@ export const answer = (value: unknown): ToolAnswer => ({
 })
 export const refuse = (text: string): ToolAnswer => ({ isError: true, result: `cccustomized: ${text}` })
 
-const SCENE_NAMES = [...Object.keys(SCENES), 'ccc-custom']
-
 const LOOK_DESCRIPTION = `Change how the Claude app looks: colours, background, conversation fonts and message boxes. Everything is checked before it is applied; a refused value names its field and the allowed range, and the current look stays.
 
 Actions:
-- {"action":"get"}: the stored look, preset and scene names, example looks, which attributes another visual mod controls, and whether a change is pending.
+- {"action":"get"}: the stored look, theme names, the background library and My backgrounds, example looks, which attributes another visual mod controls, and whether a change is pending.
 - {"action":"set","look":{...},"merge":true}: merge into the stored look (merge:false replaces it) and apply.
 - {"action":"reset"}: remove this look (another mod's look stays).
 - {"action":"apply_now"}: apply a pending look now, replacing another mod's animated background.
@@ -39,7 +38,8 @@ Look fields (all optional except v):
 - preset: one of the 34 themes (both light and dark): ${FAMILIES.map(f => `${FAMILY_NAMES[f]}: ${THEMES.filter(t => t.family === f).map(t => t.id).join(', ')}`).join('; ')}.
 - seed: "#rrggbb", a whole theme (both modes) made from that one colour. Use preset or seed, not both; colors then fine-tunes on top.
 - colors: { label, roles: {accent,danger,success,warning,pro: "#rrggbb"}, light|dark: { anchors: {surface-0..surface-3, text-primary, text-secondary, text-muted: "#rrggbb"}, git: {added,removed,modified,merged,closed,conflicting,draft} }, only: light|dark, codeTheme: {light,dark}, contrast: "more" }. surface-0 is the page and the darkest surface in both modes; text-primary needs strong contrast or Desktop won't paint the palette.
-- backdrop: exactly one of {color}, {gradient}, {vector}, or {scene: ${SCENE_NAMES.join(' | ')}, glass: {blur 0–64, opacity 0–1, tint "#rrggbb"} | false}. ccc-custom needs svg: pure vector SVG text (max 131072 chars; no images, scripts, links, url() except url(#id), fonts or data). Animate with slow CSS in its own <style>.
+- backdrop: exactly one of {color}, {gradient}, {vector}, or {scene, glass: {blur 0–64, opacity 0–1, tint "#rrggbb"} | false}. scene: a library scene (${BACKGROUNDS.filter(b => 'scene' in b.backdrop).map(b => b.id).join(', ')}, as ccc-<id>) or ccc-custom.
+- To make the person a background ("make me an animated background of ..."): scene "ccc-custom", name (a few words), svg: pure vector SVG (max 131072 chars; no images, scripts, links, url() except url(#id), fonts or data), viewBox with preserveAspectRatio="xMidYMid slice", slow CSS animation (10 s or more a cycle, nothing flashing) in its own <style>, a light version via @media (prefers-color-scheme: light), finished-looking when still, subjects off the centre and the bottom. It is kept in their My backgrounds. Photos and videos cannot be shown: redraw what they show as vector shapes.
 - style: parts Text, Heading (type only), UserMessage, AssistantMessage (type, box, rotate; one rule or a list of up to 4), ToolUse (box, color, fontFamily). Type: color, fontFamily ["sans"|"serif"|"mono"|"code"|"cursive"], fontSize 11–28, fontWeight regular|medium|semibold|bold, italic, letterSpacing −1–4, lineHeight 12–48 (≥ fontSize). Box: backgroundColor, fill, radius 0–64 (or four), borderColor, borderWidth 0–8, shadow {x,y,blur,color}|"none", padding 0–48 (paddingX/Y/Top/Right/Bottom/Left). rotate −3–3.
 - sound: ThemeSound (ambience and cues); overrideColorScheme: light|dark.
 Colours are "#rrggbb", "#rrggbbaa" or a theme colour name (surface-1, text-primary, ...).
@@ -106,7 +106,8 @@ export function registerTools(on: On): void {
           look: loadLook(await $.store.get('look')),
           themes: THEMES.map(t => ({ id: t.id, name: t.name, family: t.family })),
           mine: (await readStudio($)).mine,
-          scenes: SCENE_NAMES,
+          backgrounds: BACKGROUNDS.map(b => ({ name: b.name, group: b.group, backdrop: b.backdrop })),
+          myBackgrounds: (await readMyScenes($)).map(m => ({ id: m.id, name: m.name })),
           controlledBy: controlledBy(await read($, othersAtom)),
           pending: await read($, pendingAtom),
           examples: EXAMPLE_LOOKS,
@@ -128,6 +129,9 @@ export function registerTools(on: On): void {
         if (!checked.ok) return refuse(`look.${checked.error}`)
         const result = await changeLook($, checked.value)
         if ('error' in result) return refuse(result.error)
+        // A background Claude drew is kept in the person's My backgrounds.
+        const drawn = checked.value.backdrop
+        if (drawn && 'scene' in drawn && drawn.scene === 'ccc-custom' && drawn.svg) await keepMyScene($, drawn.name ?? 'My background', drawn.svg)
         return answer(say(result, 'Applied.'))
       }
       case 'reset': {

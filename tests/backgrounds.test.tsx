@@ -1,0 +1,158 @@
+import { expect, test } from 'claude-code/testing'
+
+import { BACKGROUNDS } from '../hooks/scene-library'
+import { SCENES } from '../hooks/scenes'
+import type { Look } from '../types'
+import { openStudio, start, world } from './helpers'
+
+const CUSTOM = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" fill="#123456"/></svg>'
+const OTHER = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" fill="#654321"/></svg>'
+
+const backdropOf = (stored: Record<string, unknown>) => (stored.look as Look | undefined)?.backdrop
+
+type Ui = Awaited<ReturnType<typeof openStudio>>
+const cardKeys = async (ui: Ui) => (await ui.findAll({ type: 'Button' })).map(b => b.key ?? '').filter(k => k.startsWith('bg:') || k === 'bg-add')
+
+async function openBackgrounds($: Parameters<typeof openStudio>[0], opts: Parameters<typeof openStudio>[1] = {}) {
+  const ui = await openStudio($, opts)
+  await ui.press({ key: 'view:backgrounds' })
+  return ui
+}
+
+test('Backgrounds shows No background, Add your own, then the library as moving pictures', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openBackgrounds($, { columns: 130 })
+  expect((await cardKeys(ui)).slice(0, 4)).toEqual(['bg:none', 'bg-add', `bg:${BACKGROUNDS[0]!.id}`, `bg:${BACKGROUNDS[1]!.id}`])
+  // Two rows of four until Show all.
+  expect(await cardKeys(ui)).toHaveLength(8)
+  const pictures = await ui.findAll({ type: 'Svg' })
+  expect(pictures.some(p => p.props.source === SCENES[`ccc-${BACKGROUNDS[0]!.id}`])).toBe(true)
+  await ui.press({ key: 'show-all' })
+  expect((await cardKeys(ui)).length).toBe(BACKGROUNDS.length + 2)
+  await ui.unmount()
+})
+
+test('pressing a card applies its background and keeps the theme; Undo brings back the one before', async ($, on) => {
+  const { stored } = world(on, { look: { v: 1, preset: 'fjord' } })
+  await start($)
+  const ui = await openBackgrounds($)
+  await ui.press({ key: 'over-apply:bg-aurora' })
+  expect(stored.look).toEqual({ v: 1, preset: 'fjord', backdrop: { scene: 'ccc-aurora' } })
+  expect((await ui.find({ key: 'bg:aurora' }))?.text).toContain('✓')
+  expect(await ui.find({ text: /Applied Northern lights/ })).toBeDefined()
+  await ui.press({ key: 'undo' })
+  expect(stored.look).toEqual({ v: 1, preset: 'fjord' })
+  await ui.unmount()
+})
+
+test('No background takes only the background off', async ($, on) => {
+  const { stored } = world(on, { look: { v: 1, preset: 'fjord', backdrop: { scene: 'ccc-tide' } } })
+  await start($)
+  const ui = await openBackgrounds($)
+  expect((await ui.find({ key: 'bg:tide' }))?.text).toContain('✓')
+  await ui.press({ key: 'bg:none' })
+  expect(stored.look).toEqual({ v: 1, preset: 'fjord' })
+  expect((await ui.find({ key: 'bg:none' }))?.text).toContain('✓')
+  await ui.unmount()
+})
+
+test('a still background is a ground the app draws in the theme colours', async ($, on) => {
+  const { stored } = world(on)
+  await start($)
+  const ui = await openBackgrounds($)
+  await ui.press({ key: 'bg-group:still' })
+  await ui.press({ key: 'bg:wash' })
+  expect(backdropOf(stored)).toEqual({ gradient: { stops: ['surface-0', 'surface-2'], angle: 180 } })
+  expect((await ui.find({ key: 'bg:wash' }))?.text).toContain('✓')
+  await ui.unmount()
+})
+
+test('a group chip narrows the library to that group', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openBackgrounds($)
+  await ui.press({ key: 'bg-group:space' })
+  const space = BACKGROUNDS.filter(b => b.group === 'space').map(b => `bg:${b.id}`)
+  expect(await cardKeys(ui)).toEqual(space)
+  await ui.press({ key: 'bg-group:space' })
+  expect((await cardKeys(ui))[0]).toBe('bg:none')
+  await ui.unmount()
+})
+
+test('Add your own puts a starter sentence for Claude in an empty message box', async ($, on) => {
+  const filled: string[] = []
+  on('prompt.fill', (_, e) => {
+    filled.push((e as { text: string }).text)
+    return { isFilled: true } as never
+  })
+  world(on)
+  await start($)
+  const ui = await openBackgrounds($)
+  await ui.press({ key: 'bg-add' })
+  expect(filled).toEqual(['Make me an animated background of '])
+  await ui.unmount()
+})
+
+test('a background Claude makes is kept in My backgrounds, applies again from its card, and can be removed', async ($, on) => {
+  const { stored } = world(on)
+  await start($)
+  const set = await $.tool.call({ tool: 'mcp__cccustomized__look', action: 'set', look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Rain on glass', svg: CUSTOM } } } as never)
+  expect((set as { isError?: true }).isError).toBeUndefined()
+  expect(stored.myScenes).toEqual([{ id: 'my-1', name: 'Rain on glass', svg: CUSTOM }])
+  const ui = await openBackgrounds($)
+  await ui.press({ key: 'bg-group:mine' })
+  expect(await cardKeys(ui)).toEqual(['bg:my-1'])
+  expect((await ui.find({ key: 'bg:my-1' }))?.text).toContain('✓')
+  await ui.press({ key: 'bg-group:mine' })
+  await ui.press({ key: 'bg:aurora' })
+  await ui.press({ key: 'bg-group:mine' })
+  await ui.press({ key: 'bg:my-1' })
+  expect(backdropOf(stored)).toEqual({ scene: 'ccc-custom', name: 'Rain on glass', svg: CUSTOM })
+  await ui.press({ key: 'bg-rm:my-1' })
+  expect(stored.myScenes).toEqual([])
+  await ui.unmount()
+})
+
+test('My backgrounds keeps the same drawing once, and at most 12, dropping the oldest', async ($, on) => {
+  const { stored } = world(on)
+  await start($)
+  const make = (name: string, svg: string) =>
+    $.tool.call({ tool: 'mcp__cccustomized__look', action: 'set', look: { v: 1, backdrop: { scene: 'ccc-custom', name, svg } } } as never)
+  await make('One', CUSTOM)
+  await make('Again', CUSTOM)
+  expect((stored.myScenes as unknown[]).length).toBe(1)
+  for (let i = 0; i < 12; i++) await make(`N${i}`, OTHER.replace('654321', `65${String(i).padStart(4, '0')}`))
+  const kept = stored.myScenes as { name: string }[]
+  expect(kept).toHaveLength(12)
+  expect(kept.map(m => m.name)).not.toContain('One')
+})
+
+test('a broken My backgrounds entry in the store is skipped', async ($, on) => {
+  world(on, { myScenes: [{ id: 'my-1', name: 'Good', svg: CUSTOM }, { id: 'my-2', name: 'Bad', svg: '<svg><script/></svg>' }, 'junk'] })
+  await start($)
+  const ui = await openBackgrounds($)
+  await ui.press({ key: 'bg-group:mine' })
+  expect(await cardKeys(ui)).toEqual(['bg:my-1'])
+  await ui.unmount()
+})
+
+test('the terminal draws no backgrounds: the view says so and cards carry names only', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openBackgrounds($, { surface: 'terminal' })
+  expect(await ui.find({ text: /desktop and phone apps/ })).toBeDefined()
+  expect(await ui.find({ type: 'Svg' })).toBeUndefined()
+  expect(await ui.find({ key: 'bg:aurora' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the Themes switch goes back to the theme gallery', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openBackgrounds($)
+  expect(await ui.find({ key: 'apply:fjord' })).toBeUndefined()
+  await ui.press({ key: 'view:themes' })
+  expect(await ui.find({ key: 'apply:fjord' })).toBeDefined()
+  await ui.unmount()
+})

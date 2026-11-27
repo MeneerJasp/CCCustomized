@@ -24,7 +24,8 @@ test('on first run the panel draws with nothing stored', async ($, on) => {
   await start($)
   for (const [n, surface] of (['desktop', 'terminal'] as const).entries()) {
     const ui = await openStudio($, { surface, full: true, id: `studio-${n + 1}` })
-    expect((await ui.find({ key: 'background' }))?.props).toMatchObject({ value: 'none' })
+    expect((await ui.find({ key: 'font' }))?.props).toMatchObject({ value: 'default' })
+    expect(await ui.find({ key: 'background' })).toBeUndefined()
     expect(await ui.find({ key: 'apply-now' })).toBeUndefined()
     await ui.unmount()
   }
@@ -57,17 +58,6 @@ test('picking a size sets the text size and a fitting line height', async ($, on
   const ui = await openStudio($, { full: true })
   await ui.select({ key: 'size', value: '20' })
   expect(((stored.look as Look).style as Record<string, unknown>).Text).toEqual({ fontSize: 20, lineHeight: 30 })
-  await ui.unmount()
-})
-
-test('picking a scene sets the animated background', async ($, on) => {
-  const { stored } = world(on)
-  await start($)
-  const ui = await openStudio($, { full: true })
-  await ui.select({ key: 'background', value: 'ccc-tide' })
-  expect((stored.look as Look).backdrop).toEqual({ scene: 'ccc-tide' })
-  await ui.select({ key: 'background', value: 'none' })
-  expect((stored.look as Look | undefined)?.backdrop).toBeUndefined()
   await ui.unmount()
 })
 

@@ -1,27 +1,20 @@
 import { update, atom } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
-import type { Block, Look, LookBackdrop } from '../types'
+import type { Block, Look } from '../types'
 import { removeBlock } from './blocks'
 import { setEditing } from './edit'
 import { DASHBOARD } from './layout'
 import { loadLook, validateLook } from './look'
-import { SCENE_ALT, SCENES } from './scenes'
 import { setStrip } from './strip'
 import { changeLook } from './studio-state'
 import type { ApplyResult } from './theme'
 
-// The studio's "More" row: background, font and text size pickers, Apply now, Edit layout, Reset, and the
+// The studio's "More" row: font and text size pickers, Apply now, Edit layout, Reset, and the
 // blocks list. Each gets a proper editor of its own later; until then they stay here, working.
 
 const noticeAtom = atom({ plugin: 'cccustomized', key: 'notice' } as const, null as string | null)
 
-const BACKGROUNDS: Record<string, { label: string; backdrop?: LookBackdrop }> = {
-  none: { label: "The app's own" },
-  wash: { label: 'Soft wash (follows light and dark)', backdrop: { gradient: { stops: ['surface-0', 'surface-2'], angle: 180 } } },
-  glow: { label: 'Accent glow', backdrop: { gradient: { stops: ['bg-accent', 'surface-0'], shape: 'radial' } } },
-  ...Object.fromEntries(Object.keys(SCENES).map(scene => [scene, { label: `Animated: ${SCENE_ALT[scene]}`, backdrop: { scene } }])),
-}
 const FONTS = ['sans', 'serif', 'mono', 'code', 'cursive'] as const
 const SIZES = ['13', '15', '17', '20'] as const
 const FONT_PARTS = ['Text', 'Heading', 'UserMessage', 'AssistantMessage'] as const
@@ -65,14 +58,6 @@ export const withSize = (look: Look, size: number | null): Look => {
   return withStyle(look, style)
 }
 
-const backgroundOf = (look: Look | null): string => {
-  const backdrop = look?.backdrop
-  if (backdrop === undefined) return 'none'
-  if ('scene' in backdrop && backdrop.scene in SCENES) return backdrop.scene
-  const found = Object.entries(BACKGROUNDS).find(([, b]) => JSON.stringify(b.backdrop) === JSON.stringify(backdrop))
-  return found?.[0] ?? 'none'
-}
-
 const describe = (result: ApplyResult, done: string): string =>
   'error' in result
     ? `Not applied: ${result.error}`
@@ -93,7 +78,7 @@ async function pick($: EngineInterface, change: (look: Look) => Look): Promise<v
   await update($, noticeAtom, () => describe(result, 'Applied.'))
 }
 
-async function applyNow($: EngineInterface): Promise<void> {
+export async function applyNow($: EngineInterface): Promise<void> {
   const result = await changeLook($, loadLook(await $.store.get('look')), { force: true })
   await update($, noticeAtom, () => describe(result, 'Applied now.'))
 }
@@ -120,13 +105,6 @@ export function moreRow($: EngineInterface, el: El, look: Look | null, isPending
   return (
     <Box flexDirection="column" gap={1}>
       <Text bold>More</Text>
-      <Select
-        key="background"
-        label="Background"
-        value={backgroundOf(look)}
-        options={Object.entries(BACKGROUNDS).map(([value, b]) => ({ label: b.label, value }))}
-        onSelect={(value: string) => pick($, l => (BACKGROUNDS[value]?.backdrop ? { ...l, backdrop: BACKGROUNDS[value].backdrop } : without(l, 'backdrop')))}
-      />
       <Select
         key="font"
         label="Font"
