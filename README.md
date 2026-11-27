@@ -1,0 +1,91 @@
+# CCCustomized
+
+Make the Claude desktop app look the way you want, and add small dashboard blocks that show what matters to you. Ask Claude in plain words ("make it look like a rainy evening", "add a block with my open PRs"), or click through `/customize`.
+
+## What you can change
+
+- **Colours:** the whole app palette in light and dark mode. Start from six presets (Paper, Midnight, Forest, Ocean, Sunset, High contrast) or your own colours.
+- **Backgrounds:** a still gradient, or a slow animated scene (northern lights, rolling tide, drifting lights). Claude can also draw you a custom scene. Animation pauses when your system asks for reduced motion.
+- **Fonts and message style:** the conversation's text, headings, your messages, Claude's replies and tool-call rows. You can set the font style (sans, serif, mono, code or handwriting-like), size, weight, spacing, bubble colour, corners, borders and shadows.
+- **Blocks:** small panels showing information, placed in the sidebar dashboard, a floating panel, the row above the message box, or the status line. You edit the layout in place: preset grids, or Free to put blocks anywhere.
+
+**What stays the app's own** (the app doesn't let plugins change these): the session list's contents and position, the message box, menus, permission prompts and code blocks. The session list still takes on your colours, and an animated background shows through it. Fonts are the five generic styles; font files and photos can't be loaded.
+
+## Install
+
+**Desktop app:** click **+** next to the prompt box, then **Plugins**, then **Add marketplace** with `MeneerJasp/CCCustomized`, then **Add plugin**.
+
+**Terminal:**
+
+```
+/plugin install cccustomized --marketplace MeneerJasp/CCCustomized
+```
+
+There is nothing else to set up. The first time Claude uses one of the plugin's tools, Claude Code asks your permission as usual, and you can choose "always allow".
+
+## Use
+
+- **Ask Claude.** "Use the forest preset with a serif font", "give me the aurora background", "add a block with my weekly usage in the status line", "put my open PRs for this repo in the dashboard".
+- **`/customize`** opens a panel with colours, background, font, text size, Reset and Edit layout.
+- **`/dashboard`** shows or hides the dashboard.
+- **Edit layout** (on the dashboard) shows every place and what's in it. Select a block, then press a place, or drag it (desktop and terminal). Arrangements are 1, 2 or 3 columns, List, or Free. Each block can be small, medium or wide, kept per project, or removed.
+
+### Blocks
+
+| Shows | Source |
+| --- | --- |
+| Context-window fill | `context` |
+| 5-hour and weekly usage limits | `limits` |
+| Session cost | `cost` |
+| Model | `model` |
+| Git branch | `branch` |
+| Turns and tool calls this session | `turns`, `tools` |
+| Clock (updates each minute) | `clock` |
+| Anything Claude or a code block fills in | `manual` |
+
+A manual block marked **per project** keeps its content separately for each project folder (for example, open PRs per repository). Blocks show as a number, a list, a progress bar or text.
+
+Examples Claude can start from (it gets these from the tools):
+
+```json
+{ "v": 1, "preset": "ocean", "colors": { "label": "Rainy evening" },
+  "backdrop": { "scene": "ccc-tide", "glass": { "blur": 18, "opacity": 0.7 } },
+  "style": { "Text": { "fontFamily": ["serif"], "fontSize": 16, "lineHeight": 24 } } }
+```
+
+```json
+{ "id": "open-prs", "title": "Open PRs", "layout": "list", "source": "manual", "perProject": true }
+```
+
+### Code blocks
+
+For information that refreshes by itself (weather, a build status, anything a script can work out), there is a code-block template in [`templates/code-block`](templates/code-block). Ask Claude to "make a code block that shows ...", or follow the template's README to do it by hand.
+
+A code block is **your own code** and runs with the full powers of a Claude Code mod: files, commands and the network. Only install code blocks you trust. CCCustomized still checks everything a code block sends. A code block can only change the blocks it made (at most 8), can't read other blocks, and can never change your look.
+
+## Other visual plugins
+
+Only one theme can be active in the app at a time, so CCCustomized shares:
+
+- Where another plugin sets something (say, its own background), **theirs wins** and your look fills in the rest.
+- CCCustomized never takes over another plugin's animated background. If one is showing when you change your look, the change shows from your next session, or press **Apply now** to replace their background.
+- Reset removes only your look. Another plugin's look stays.
+- `/customize` shows which parts another plugin controls.
+
+## Security and privacy
+
+- CCCustomized itself reads no files, runs no commands, uses no network and calls no AI model. It only uses the app's theme, display, storage, and read-only session information (usage, model, branch, turns).
+- Everything from outside (Claude, code blocks, saved settings) is checked before it is used. Bad values are refused with a message naming the field, and your current look stays.
+- Custom background drawings must be pure vector drawings: no images, scripts, links or embedded fonts. The app checks them again before drawing.
+- The tools follow your permission rules. Your settings are stored only on your computer, by Claude Code.
+
+## Speed
+
+The look is applied once when a session starts and once when you change it. Block information refreshes at the end of each turn. The only timer is the clock block's, once a minute and only while a clock block exists. Nothing polls in the background.
+
+## Development
+
+```
+claude plugin test .
+claude plugin validate .
+```
