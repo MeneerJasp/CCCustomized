@@ -259,30 +259,28 @@ export function registerStudio(on: On): void {
           width={width}
           borderStyle={isApplied ? 'bold' : 'round'}
           paddingX={1}
+          position="relative"
           {...(isApplied ? { borderColor: accent } : {})}
           hover={{ borderColor: accent }}
         >
-          {canDraw ? (
-            // A Button holds only text, so the picture cannot be one: a blank Button lies over it, stretched to the
-            // picture's height by the row and padded past its width (cut to it), so a click anywhere applies. Blank
-            // because the desktop draws a Button's label and text in full colour; the name below is the named control.
-            <Box key={`pic:${item.key}`} position="relative">
-              {picture(el, canDraw, item.colors, ref === null ? 'App default preview' : `${item.name} theme preview`)}
-              <Box key={`over:${item.key}`} position="absolute" top={0} left={0} right={0} bottom={0} flexDirection="row" alignItems="stretch" overflow="hidden">
-                <Button key={`over-apply:${item.key}`} plain onPress={apply}>
-                  <Text wrap="clip">{String.fromCharCode(0xa0).repeat(160)}</Text>
-                </Button>
-              </Box>
+          {canDraw && (
+            // A Button holds only text, so the card cannot be one: a blank Button lies over the whole card, stretched to
+            // its height by the row and padded past its width (cut to it), so a click anywhere applies. Blank because
+            // the desktop draws a Button's label and text in full colour; the name is the named control. Drawn first,
+            // so the star and Remove (positioned, after it) stay on top and keep their own clicks.
+            <Box key={`over:${item.key}`} position="absolute" top={0} left={0} right={0} bottom={0} flexDirection="row" alignItems="stretch" overflow="hidden">
+              <Button key={`over-apply:${item.key}`} plain onPress={apply}>
+                <Text wrap="clip">{String.fromCharCode(0xa0).repeat(160)}</Text>
+              </Button>
             </Box>
-          ) : (
-            picture(el, canDraw, item.colors, `${item.name} theme preview`)
           )}
+          {picture(el, canDraw, item.colors, ref === null ? 'App default preview' : `${item.name} theme preview`)}
           <Box flexDirection="row" justifyContent="space-between">
             <Button key={ref === null ? 'apply-default' : `apply:${item.key}`} plain onPress={apply}>
               {isApplied ? '✓ ' : ''}
               <Text bold>{item.name}</Text> <Text dimColor>{familyLabel}</Text>
             </Button>
-            <Box flexDirection="row" gap={1}>
+            <Box key={`tools:${item.key}`} flexDirection="row" gap={1} position="relative">
               {item.family === 'mine' && item.canFavourite && (
                 <Button key={`mine-rm:${item.key}`} label="Remove" plain onPress={() => removeMine($, item.key)} />
               )}

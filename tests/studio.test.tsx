@@ -524,22 +524,49 @@ test('App default shows only while browsing everything', async ($, on) => {
   await ui.unmount()
 })
 
-// A Button holds only text, so the picture cannot be one: a blank Button lies over it (seen live: the desktop draws
-// a Button's label and its text in full colour, so it carries no letters at all).
-test("clicking a card's picture applies it: a blank button covers the picture", async ($, on) => {
+// A Button holds only text, so the card cannot be one: a blank Button lies over the whole card (seen live: the
+// desktop draws a Button's label and its text in full colour, so it carries no letters at all). The star and
+// Remove sit above it, so they still take their own clicks.
+test('clicking anywhere on a card applies it: a blank button covers the card, under its star', async ($, on) => {
   const { stored } = world(on)
   await start($)
   const ui = await openStudio($)
+  expect((await ui.find({ key: 'card:ember' }))?.props).toMatchObject({ position: 'relative' })
+  expect((await ui.find({ key: 'over:ember' }))?.props).toMatchObject({ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 })
   expect((await ui.find({ key: 'over-apply:ember' }))?.text.trim()).toBe('')
+  expect((await ui.find({ key: 'tools:ember' }))?.props).toMatchObject({ position: 'relative' })
   await ui.press({ key: 'over-apply:ember' })
   expect(presetOf(stored)).toBe('ember')
+  await ui.press({ key: 'fav:ember' })
+  expect(stored.favourites).toEqual(['ember'])
   await ui.unmount()
 })
 
-test('the terminal has no button over the picture: its cards apply by name', async ($, on) => {
+test('the terminal has no button over the card: its cards apply by name', async ($, on) => {
   world(on)
   await start($)
   const ui = await openStudio($, { surface: 'terminal' })
   expect(await ui.find({ key: 'over-apply:ember' })).toBeUndefined()
+  await ui.unmount()
+})
+
+// Live check: after Surprise me, the theme before it must apply again from its card, not only through Undo.
+test('after Surprise me, pressing the theme before it applies that theme again', async ($, on) => {
+  const { stored, seen } = world(on)
+  const painted = () => (seen.at(-1)?.args?.colors as { label?: string } | undefined)?.label
+  await start($)
+  const ui = await openStudio($)
+  await ui.press({ key: 'over-apply:fjord' })
+  expect(presetOf(stored)).toBe('fjord')
+  expect(painted()).toBe('Fjord')
+  await ui.press({ key: 'surprise' })
+  expect(presetOf(stored)).not.toBe('fjord')
+  expect(painted()).not.toBe('Fjord')
+  await ui.press({ key: 'over-apply:fjord' })
+  expect(presetOf(stored)).toBe('fjord')
+  expect(painted()).toBe('Fjord')
+  await ui.press({ key: 'surprise' })
+  await ui.press({ key: 'apply:fjord' })
+  expect(presetOf(stored)).toBe('fjord')
   await ui.unmount()
 })
