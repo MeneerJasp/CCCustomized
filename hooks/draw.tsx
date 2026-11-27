@@ -124,7 +124,7 @@ export function registerDraw(on: On): void {
       return <Box flexDirection="column">{blocks.slice(0, 3).map(block => <BlockLine el={el} block={block} view={view} />)}</Box>
     }
     if (await read($, editingAtom)) {
-      return editView($, el, view.blocks, view.layout, await read($, selectedAtom))
+      return editView($, el, view.blocks, view.layout, await read($, selectedAtom), e.surface, e.props.bodyColumns)
     }
     return (
       <Box flexDirection="column">

@@ -4,6 +4,7 @@ import type { Register } from 'claude-code'
 import { registerBackdrop } from './backdrop'
 import { startBlocks } from './blocks'
 import { registerDraw, startDraw } from './draw'
+import { registerEdit } from './edit'
 import { registerSources, startSources } from './sources'
 import { loadState } from './state'
 import { refreshStatus } from './status'
@@ -28,5 +29,6 @@ export const register: Register = on => {
   registerTools(on)
   registerSources(on)
   registerDraw(on)
+  registerEdit(on)
   registerBackdrop(on)
 }

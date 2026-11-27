@@ -1,5 +1,5 @@
 import { atom, update } from 'claude-code'
-import type { EngineInterface } from 'claude-code'
+import type { EngineInterface, On, RenderSurface } from 'claude-code'
 
 import type { Arrangement, Block, Layout, LayoutAction, Place, Size } from '../types'
 import { changeLayout, removeBlock, upsertBlock } from './blocks'
@@ -62,8 +62,18 @@ async function togglePerProject($: EngineInterface, block: Block): Promise<void>
 type El = Record<string, any>
 
 /** The edit view, drawn in the dashboard pane while editing. A plain call: the engine keeps $ out of props. */
-export function editView($: EngineInterface, el: El, blocks: Block[], layout: Layout, selected: string | null) {
-  const { Box, Text, Button } = el
+export function editView(
+  $: EngineInterface,
+  el: El,
+  blocks: Block[],
+  layout: Layout,
+  selected: string | null,
+  surface: RenderSurface,
+  columns: number,
+) {
+  const { Box, Text, Button, Client } = el
+  // Desktop and the terminal can drag; the phone app and VS Code have no Client, so they use the buttons alone.
+  const canDrag = (surface === 'desktop' || surface === 'terminal') && Client !== undefined
   const chosen = blocks.find(b => b.id === selected)
   const titlesIn = (place: Place) =>
     layout.order.filter(id => layout.place[id] === place).map(id => blocks.find(b => b.id === id)?.title).filter(Boolean).join(', ')
@@ -81,6 +91,21 @@ export function editView($: EngineInterface, el: El, blocks: Block[], layout: La
           </Button>
         ))}
       </Box>
+      {canDrag && <Text dimColor>Or drag a block onto a place, or onto another block to reorder:</Text>}
+      {canDrag && (
+        <Client
+          key="layout"
+          module="./layout-client.tsx"
+          props={{
+            blocks: blocks.map(b => ({ id: b.id, title: b.title })),
+            arrangement: layout.arrangement,
+            order: layout.order,
+            place: layout.place,
+            free: layout.free,
+            columns,
+          }}
+        />
+      )}
       <Text dimColor>Arrangement</Text>
       <Box flexDirection="row" flexWrap="wrap" gap={1}>
         {ARRANGEMENTS.map(arrangement => (
@@ -121,4 +146,17 @@ export function editView($: EngineInterface, el: El, blocks: Block[], layout: La
       )}
     </Box>
   )
+}
+
+// What a drag may change. A post is code's word, not the person's: it is checked like any input, and
+// it can never remove a block (only the Remove button can).
+const DRAG_KINDS = new Set(['place', 'move', 'reorder'])
+
+export function registerEdit(on: On): void {
+  on('ui.message', async ($, e, next) => {
+    if (e.element !== 'layout') return next(e)
+    const kind = (e.data as { kind?: unknown } | null)?.kind
+    if (typeof kind === 'string' && DRAG_KINDS.has(kind)) await editLayout($, e.data as LayoutAction)
+    return {}
+  }).catch(() => ({}))
 }
