@@ -1,0 +1,103 @@
+// Self-contained: the engine refuses imports here. style, sound and theme args are
+// plain records in this contract; hooks/look.ts validates them before they reach $.theme.
+export type JsonRecord = Record<string, unknown>
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string }
+
+export type RoleName = 'accent' | 'danger' | 'success' | 'warning' | 'pro'
+
+export type LookMode = { anchors?: Record<string, string>; git?: Record<string, string> }
+
+export type LookColors = {
+  label?: string
+  roles?: Partial<Record<RoleName, string>>
+  light?: LookMode
+  dark?: LookMode
+  only?: 'light' | 'dark'
+  codeTheme?: { light?: string; dark?: string }
+  contrast?: 'more'
+}
+
+export type LookGlass = { blur: number; tint?: string; opacity: number } | false
+
+export type LookBackdrop =
+  | { color: string }
+  | { gradient: unknown }
+  | { vector: unknown }
+  | { scene: string; svg?: string; glass?: LookGlass }
+
+export type Look = {
+  v: 1
+  preset?: string
+  colors?: LookColors
+  backdrop?: LookBackdrop
+  style?: JsonRecord
+  sound?: JsonRecord
+  overrideColorScheme?: 'light' | 'dark'
+}
+
+export type Place = 'dashboard' | 'float' | 'band' | 'status'
+export type BlockLayoutKind = 'stat' | 'list' | 'progress' | 'text'
+export type Source = 'context' | 'limits' | 'cost' | 'model' | 'branch' | 'turns' | 'tools' | 'clock' | 'manual'
+
+export type BlockData = { value?: string; label?: string; items?: string[]; progress?: number; text?: string }
+
+export type Block = {
+  id: string
+  title: string
+  layout: BlockLayoutKind
+  source: Source
+  data?: BlockData
+  perProject: boolean
+  owner: string
+  updatedAt: number
+}
+
+export type Arrangement = 'col1' | 'col2' | 'col3' | 'list' | 'free'
+export type Size = 'S' | 'M' | 'Wide'
+export type FreePos = { x: number; y: number; w: number }
+
+export type Layout = {
+  v: 1
+  arrangement: Arrangement
+  order: string[]
+  place: Record<string, Place>
+  size: Record<string, Size>
+  free: Record<string, FreePos>
+}
+
+export type LayoutAction =
+  | { kind: 'arrange'; arrangement: Arrangement }
+  | { kind: 'place'; id: string; place: Place }
+  | { kind: 'move'; id: string; x: number; y: number }
+  | { kind: 'reorder'; id: string; index: number }
+  | { kind: 'size'; id: string; size: Size }
+  | { kind: 'remove'; id: string }
+
+export type SourceValues = {
+  context?: { percent?: number; tokens?: number; window: number }
+  limits?: { kind: string; percentUsed: number; resetsAt?: string }[]
+  cost?: number
+  model?: string
+  branch?: string | null
+  turns?: number
+  tools: number
+  clock: number
+}
+
+export type Others = { plugin: string; args: JsonRecord } | null
+
+declare module 'claude-code' {
+  interface PluginState {
+    cccustomized: {
+      look: Shaped<Look | null>
+      blocks: Shaped<Block[]>
+      layout: Shaped<Layout>
+      values: SourceValues
+      projectData: Record<string, BlockData>
+      others: Others
+      editing: boolean
+      pending: boolean
+    }
+  }
+}
