@@ -18,7 +18,7 @@ export type LookColors = {
   contrast?: 'more'
 }
 
-export type LookGlass = { blur: number; tint?: string; opacity: number } | false
+export type LookGlass = { blur?: number; tint?: string; opacity?: number } | false
 
 export type LookBackdrop =
   | { color: string }

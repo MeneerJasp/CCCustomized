@@ -1,0 +1,114 @@
+import { expect, test } from 'claude-code/testing'
+
+import { loadLook, mergeLook, validateLook } from '../hooks/look'
+
+const SAMPLE_LOOK = {
+  v: 1,
+  preset: 'paper',
+  colors: {
+    label: 'Sample',
+    roles: { accent: '#2f5d8c', danger: '#b3392f' },
+    light: { anchors: { 'surface-0': '#efe6d3', 'text-primary': '#2a241d' }, git: { added: '#2d8a4e' } },
+    dark: { anchors: { 'surface-0': '#1f1a15', 'text-primary': '#f0e7d7' } },
+    codeTheme: { dark: 'nord' },
+    contrast: 'more',
+  },
+  backdrop: { scene: 'ccc-aurora', glass: { blur: 14, opacity: 0.55, tint: '#101018' } },
+  style: {
+    Text: { fontFamily: ['serif'], fontSize: 16, lineHeight: 24, letterSpacing: 0.5, fontWeight: 'medium', italic: false },
+    Heading: { color: 'text-primary' },
+    UserMessage: [
+      { backgroundColor: '#fde68a', rotate: -1.5, radius: 2, padding: 16, shadow: { y: 3, blur: 8, color: '#00000055' } },
+      { backgroundColor: 'bg-user-message', rotate: 1, radius: [2, 2, 8, 8] },
+    ],
+    AssistantMessage: { backgroundColor: 'surface-1', borderColor: 'border', borderWidth: 1, paddingX: 12 },
+    ToolUse: { color: '#2b2416', backgroundColor: '#ffffff88', radius: 6 },
+  },
+  sound: { ambience: { layers: [] } },
+  overrideColorScheme: 'dark',
+}
+
+test('a full valid look passes', () => {
+  expect(validateLook(SAMPLE_LOOK)).toMatchObject({ ok: true })
+})
+
+test('an unknown key is refused by name', () => {
+  expect(validateLook({ v: 1, wallpaper: 1 })).toEqual({ ok: false, error: expect.stringContaining('wallpaper') })
+})
+
+test('a bad colour is refused with its path', () => {
+  expect(validateLook({ v: 1, colors: { roles: { accent: 'red' } } })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('colors.roles.accent'),
+  })
+})
+
+test('fontSize 40 is refused with its range', () => {
+  expect(validateLook({ v: 1, style: { Text: { fontSize: 40 } } })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining('11–28'),
+  })
+})
+
+test('a lineHeight below fontSize is refused', () => {
+  expect(validateLook({ v: 1, style: { Text: { fontSize: 20, lineHeight: 18 } } }).ok).toBe(false)
+})
+
+test('five UserMessage rules are refused', () => {
+  expect(validateLook({ v: 1, style: { UserMessage: [{}, {}, {}, {}, {}] } }).ok).toBe(false)
+})
+
+test('rotate is refused on Text, where the app has no tilt', () => {
+  expect(validateLook({ v: 1, style: { Text: { rotate: 1 } } }).ok).toBe(false)
+})
+
+test('a font family outside the five is refused', () => {
+  expect(validateLook({ v: 1, style: { Text: { fontFamily: ['Comic Sans'] } } }).ok).toBe(false)
+})
+
+test('a scene that is not ours is refused', () => {
+  expect(validateLook({ v: 1, backdrop: { scene: 'lagoon' } }).ok).toBe(false)
+})
+
+test('a glass tint must be a raw colour', () => {
+  expect(validateLook({ v: 1, backdrop: { scene: 'ccc-aurora', glass: { tint: 'surface-0' } } }).ok).toBe(false)
+})
+
+test('a backdrop with two kinds at once is refused', () => {
+  expect(validateLook({ v: 1, backdrop: { color: '#000000', scene: 'ccc-aurora' } }).ok).toBe(false)
+})
+
+test('v must be 1', () => {
+  expect(validateLook({ v: 2 }).ok).toBe(false)
+})
+
+test('merge keeps untouched roles and replaces the ones given', () => {
+  const merged = mergeLook(
+    { v: 1, colors: { roles: { accent: '#111111', danger: '#222222' } } },
+    { v: 1, colors: { roles: { accent: '#333333' } } },
+  )
+  expect(merged.colors?.roles).toEqual({ accent: '#333333', danger: '#222222' })
+})
+
+test('merge replaces a style part whole and keeps other parts', () => {
+  const merged = mergeLook(
+    { v: 1, style: { Text: { fontSize: 15 }, Heading: { italic: true } } },
+    { v: 1, style: { Text: { fontFamily: ['serif'] } } },
+  )
+  expect(merged.style).toEqual({ Text: { fontFamily: ['serif'] }, Heading: { italic: true } })
+})
+
+test('merge replaces the backdrop whole', () => {
+  const merged = mergeLook({ v: 1, backdrop: { scene: 'ccc-aurora' } }, { v: 1, backdrop: { color: '#000000' } })
+  expect(merged.backdrop).toEqual({ color: '#000000' })
+})
+
+test('loadLook of anything invalid is null, without throwing', () => {
+  for (const raw of [null, undefined, 3, 'x', [], { v: 2 }, { v: 1, colors: 5 }, { v: 1, style: { Text: { fontSize: 99 } } }]) {
+    expect(loadLook(raw)).toBeNull()
+  }
+})
+
+test('loadLook of a valid look returns it', () => {
+  expect(loadLook({ v: 1, preset: 'paper' })).toEqual({ v: 1, preset: 'paper' })
+})
