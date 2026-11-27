@@ -6,7 +6,7 @@ import type { Block, Family, Look, LookColors, MineEntry, Others, StudioTab, The
 import { ATTR_NAMES, moreRow } from './customize'
 import { FAMILIES, FAMILY_NAMES, THEMES, themeById, themeColors } from './library'
 import { parseColor, themeFromColor } from './palette'
-import { previewSvg, swatches } from './preview'
+import { bannerSvg, previewSvg, swatches } from './preview'
 import {
   applyDraft,
   applyRef,
@@ -125,6 +125,24 @@ export function filterThemes(opts: {
     })
 }
 
+// A colour dot for each family chip.
+const FAMILY_DOTS: Record<Family, string> = {
+  warm: '#e0784a',
+  cool: '#88c0d0',
+  neutral: '#a3a3a3',
+  pastel: '#e7a3c5',
+  vivid: '#2f6fed',
+  retro: '#3fb950',
+  contrast: '#0a5fd6',
+}
+
+/** The colours a ref paints with. */
+const colorsOf = (ref: ThemeRef): LookColors | null => {
+  if (ref.kind === 'seed') return themeFromColor(ref.seed)
+  const entry = themeById(ref.id)
+  return entry ? themeColors(entry) : null
+}
+
 const EMPTY: Record<StudioTab, string> = {
   all: 'No themes here.',
   fav: 'No favourites yet: press ☆ on a card.',
@@ -160,7 +178,8 @@ export async function startStudio($: EngineInterface): Promise<void> {
 export function registerStudio(on: On): void {
   on('command.run', { command: 'customize' }, async $ => {
     await openStudio($)
-    return { text: 'Themes, below. Press a theme to apply it; Undo takes it back; Done folds it away.' }
+    // No text: the studio is its own block in the conversation, not a line under every plugin's name.
+    return {}
   }).catch(() => ({ text: 'cccustomized: the studio could not open.' }))
 
   on('ui.render', { component: 'Placed' }, async ($, e, next) => {
@@ -172,10 +191,13 @@ export function registerStudio(on: On): void {
     if (rows.open !== id) {
       const folded = currentRef(await read($, lookAtom))
       const name = folded === null ? "the app's own" : refName(folded, (await readStudio($)).mine)
+      const dot = (folded && colorsOf(folded)?.roles?.accent) ?? undefined
       return (
-        <Box flexDirection="row" justifyContent="space-between" borderStyle="round" paddingX={1}>
-          <Text dimColor>
-            Theme: <Text bold>{name}</Text>
+        <Box flexDirection="row" justifyContent="space-between" borderStyle="round" paddingX={1} {...(dot ? { borderColor: dot } : {})}>
+          <Text>
+            {dot ? <Text color={dot}>● </Text> : null}
+            <Text dimColor>Theme: </Text>
+            <Text bold>{name}</Text>
           </Text>
           <Button key={`reopen:${id}`} label="Open themes" plain onPress={() => unfoldStudio($, id)} />
         </Box>
@@ -219,7 +241,7 @@ export function registerStudio(on: On): void {
           key={`card:${item.key}`}
           flexDirection="column"
           width={width}
-          borderStyle="round"
+          borderStyle={isApplied ? 'bold' : 'round'}
           paddingX={1}
           {...(isApplied ? { borderColor: accent } : {})}
           hover={{ borderColor: accent }}
@@ -228,7 +250,7 @@ export function registerStudio(on: On): void {
           <Box flexDirection="row" justifyContent="space-between">
             <Button key={`apply:${item.key}`} plain onPress={() => applyRef($, item.ref)}>
               {isApplied ? '✓ ' : ''}
-              {item.name} <Text dimColor>{familyLabel}</Text>
+              <Text bold>{item.name}</Text> <Text dimColor>{familyLabel}</Text>
             </Button>
             <Box flexDirection="row" gap={1}>
               {item.family === 'mine' && item.canFavourite && (
@@ -244,27 +266,46 @@ export function registerStudio(on: On): void {
     }
 
     const appliedName = current === null ? null : refName(current, mine)
+    const appliedColors = current === null ? null : colorsOf(current)
+    const frameAccent = appliedColors?.roles?.accent
+    const appliedFamily = current?.kind === 'library' ? themeById(current.id)?.family : undefined
+    const subtitle = `${appliedName ?? "The app's own look"}${appliedFamily ? ` · ${FAMILY_NAMES[appliedFamily].toLowerCase()}` : ''} · ${THEMES.length} themes, or make one from any colour`
     const empty = query.trim() !== '' ? `No theme matches "${query.trim()}".` : EMPTY[tab]
 
     return (
-      <Box flexDirection="column" gap={1}>
-        <Box flexDirection="row" justifyContent="space-between" alignItems="center">
-          <Text>
-            <Text bold>Themes</Text>
-            <Text dimColor>{appliedName !== null ? ` · ${appliedName}` : ''}</Text>
-          </Text>
-          <Box flexDirection="row" gap={1}>
-            <Button key="undo" label="Undo" onPress={() => undoLook($)} />
-            <Button key="surprise" label="Surprise me" onPress={() => surprise($)} />
-            <Button key="done" label="Done" variant="primary" onPress={() => foldStudio($)} />
+      <Box key="studio-frame" flexDirection="column" borderStyle="round" paddingX={1} gap={1} {...(frameAccent ? { borderColor: frameAccent } : {})}>
+        {canDraw ? (
+          <el.Svg source={bannerSvg({ title: 'Themes', subtitle, colors: appliedColors })} alt={`Themes: ${appliedName ?? "the app's own look"}`} />
+        ) : (
+          <Box flexDirection="column">
+            <Text size="title" bold>
+              Themes
+            </Text>
+            <Text dimColor>{subtitle}</Text>
           </Box>
-        </Box>
+        )}
         <Text dimColor>{notice ?? 'Press a theme: it applies to the whole app at once.'}</Text>
         {owners.length > 0 && (
           <Text dimColor>
             {owners.map(o => `${ATTR_NAMES[o.attr] ?? o.attr} set by ${o.plugin}`).join(' · ')}. Yours fills in the rest.
           </Text>
         )}
+        <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
+          {TABS.map(([id, label]) => (
+            <Button key={`tab:${id}`} label={label} variant={tab === id ? 'primary' : 'secondary'} onPress={() => setTab($, id)} />
+          ))}
+          <Text dimColor>│</Text>
+          {FAMILIES.map(f => (
+            <Button
+              key={`fam:${f}`}
+              variant={family === f ? 'primary' : 'secondary'}
+              {...(family === f ? {} : { plain: true as const })}
+              onPress={() => setFamily($, f)}
+            >
+              <Text color={FAMILY_DOTS[f]}>●</Text> {FAMILY_NAMES[f]}
+            </Button>
+          ))}
+        </Box>
         <Input
           key="search"
           placeholder={`Search ${THEMES.length + mine.length} themes by name or family`}
@@ -272,22 +313,6 @@ export function registerStudio(on: On): void {
           onInput={(v: string) => setQuery($, v)}
           onSubmit={(v: string) => setQuery($, v)}
         />
-        <Box flexDirection="row" flexWrap="wrap" gap={1}>
-          {TABS.map(([id, label]) => (
-            <Button key={`tab:${id}`} label={label} variant={tab === id ? 'primary' : 'secondary'} onPress={() => setTab($, id)} />
-          ))}
-        </Box>
-        <Box flexDirection="row" flexWrap="wrap" gap={1}>
-          {FAMILIES.map(f => (
-            <Button
-              key={`fam:${f}`}
-              label={FAMILY_NAMES[f]}
-              variant={family === f ? 'primary' : 'secondary'}
-              {...(family === f ? {} : { plain: true as const })}
-              onPress={() => setFamily($, f)}
-            />
-          ))}
-        </Box>
         {items.length === 0 ? (
           <Text dimColor>{empty}</Text>
         ) : (
@@ -297,17 +322,24 @@ export function registerStudio(on: On): void {
             </Box>
           ))
         )}
-        {canFold && (
-          <Button
-            key="show-all"
-            label={open.all ? 'Show fewer' : `Show all ${found.length}`}
-            plain
-            onPress={() => toggleSection($, id, 'all')}
-          />
-        )}
-        <Box flexDirection="row" gap={1}>
-          <Button key="section:colour" label={`From a colour ${open.colour ? '▾' : '▸'}`} plain onPress={() => toggleSection($, id, 'colour')} />
-          <Button key="section:more" label={`More ${open.more ? '▾' : '▸'}`} plain onPress={() => toggleSection($, id, 'more')} />
+        <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" gap={1}>
+          <Box flexDirection="row" flexWrap="wrap" gap={1}>
+            {canFold && (
+              <Button
+                key="show-all"
+                label={open.all ? 'Show fewer' : `Show all ${found.length}`}
+                plain
+                onPress={() => toggleSection($, id, 'all')}
+              />
+            )}
+            <Button key="section:colour" label={`From a colour ${open.colour ? '▾' : '▸'}`} plain onPress={() => toggleSection($, id, 'colour')} />
+            <Button key="section:more" label={`More ${open.more ? '▾' : '▸'}`} plain onPress={() => toggleSection($, id, 'more')} />
+          </Box>
+          <Box flexDirection="row" gap={1}>
+            <Button key="undo" label="Undo" onPress={() => undoLook($)} />
+            <Button key="surprise" label="🎲 Surprise me" onPress={() => surprise($)} />
+            <Button key="done" label="Done" variant="primary" onPress={() => foldStudio($)} />
+          </Box>
         </Box>
         {open.colour && (
         <Box key="from-colour" flexDirection="column" borderStyle="round" paddingX={1} gap={1}>

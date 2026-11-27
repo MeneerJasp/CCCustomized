@@ -65,3 +65,46 @@ export function swatches(colors: LookColors): string[] {
   const p = paintOf(colors.dark?.anchors) ?? paintOf(colors.light?.anchors)!
   return [p.page, p.panel, colors.roles?.accent ?? p.text, p.text]
 }
+
+/** Text for inside a drawing: markup characters escaped, control characters dropped, kept short. */
+const xmlText = (text: string): string =>
+  text
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .slice(0, 80)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+
+/** A colour part-way from one #rrggbb to another. */
+const mix = (from: string, to: string, amount: number): string => {
+  const channel = (hex: string, at: number) => parseInt(hex.slice(at, at + 2), 16)
+  const parts = [1, 3, 5].map(at => Math.round(channel(from, at) + (channel(to, at) - channel(from, at)) * amount))
+  return `#${parts.map(p => p.toString(16).padStart(2, '0')).join('')}`
+}
+
+/**
+ * The studio's banner: a gradient from the theme's page colour to its accent, a few soft circles, and the
+ * title and subtitle on the dark end so they stay readable whatever the accent is.
+ */
+export function bannerSvg(opts: { title: string; subtitle: string; colors: LookColors | null }): string {
+  const paint = paintOf(opts.colors?.dark?.anchors) ?? paintOf(opts.colors?.light?.anchors)
+  const page = paint?.page ?? '#17161c'
+  const accent = opts.colors?.roles?.accent ?? '#7c7cf0'
+  // Unique per palette: banners drawn in one page must not share a gradient id.
+  const id = `ccc-banner-${`${page}${accent}`.replace(/#/g, '')}`
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 96" preserveAspectRatio="xMinYMid slice">` +
+    `<defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1">` +
+    `<stop offset="0" stop-color="${page}"/><stop offset="0.55" stop-color="${mix(page, accent, 0.35)}"/><stop offset="1" stop-color="${mix(page, accent, 0.7)}"/>` +
+    `</linearGradient></defs>` +
+    `<rect width="800" height="96" fill="url(#${id})"/>` +
+    `<circle cx="690" cy="8" r="72" fill="${accent}" fill-opacity="0.32"/>` +
+    `<circle cx="588" cy="76" r="30" fill="${accent}" fill-opacity="0.5"/>` +
+    `<circle cx="762" cy="82" r="17" fill="#ffffff" fill-opacity="0.16"/>` +
+    `<text x="24" y="44" font-family="system-ui, sans-serif" font-size="30" font-weight="700" fill="#f5f6f8">${xmlText(opts.title)}</text>` +
+    `<text x="24" y="72" font-family="system-ui, sans-serif" font-size="15" fill="#e4e7ec" fill-opacity="0.92">${xmlText(opts.subtitle)}</text>` +
+    `</svg>`
+  )
+}

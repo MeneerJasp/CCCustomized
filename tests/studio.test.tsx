@@ -152,7 +152,8 @@ test('the gallery shows all 34 themes with pictures on desktop and colour blocks
   await start($)
   const desk = await openStudio($, { surface: 'desktop', full: true })
   expect(await applyKeys(desk)).toHaveLength(34)
-  expect(await desk.findAll({ type: 'Svg' })).toHaveLength(34)
+  // 34 card pictures, besides the banner.
+  expect((await desk.findAll({ type: 'Svg' })).filter(svg => String(svg.props.alt).endsWith('theme preview'))).toHaveLength(34)
   await desk.unmount()
   const term = await openStudio($, { surface: 'terminal', full: true, id: 'studio-2' })
   expect(await applyKeys(term)).toHaveLength(34)
@@ -415,5 +416,67 @@ test('a card too narrow for its family leaves the family out rather than clippin
   await start($)
   const ui = await openStudio($, { full: true, columns: 80 })
   expect((await ui.find({ key: 'apply:contrast' }))?.text).not.toContain('high contrast')
+  await ui.unmount()
+})
+
+// ── Hero card ─────────────────────────────
+
+import { checkSceneSvg } from '../hooks/scenes'
+
+test('/customize prints no text line, so the studio stands as its own block', async ($, on) => {
+  world(on)
+  await start($)
+  const ran = (await customize($)) as { text?: string }
+  expect(ran.text).toBeUndefined()
+})
+
+test('the banner is painted in the applied theme and names it', async ($, on) => {
+  world(on, { look: { v: 1, preset: 'fjord' } })
+  await start($)
+  const ui = await openStudio($)
+  const banner = await ui.find({ type: 'Svg' })
+  expect(banner?.props.alt).toBe('Themes: Fjord')
+  expect(String(banner?.props.source)).toContain(themeColors(themeById('fjord')!).roles?.accent ?? 'none')
+  expect(checkSceneSvg(String(banner?.props.source))).toBeNull()
+  await ui.unmount()
+  const term = await openStudio($, { surface: 'terminal', id: 'studio-2' })
+  expect(await term.find({ type: 'Svg' })).toBeUndefined()
+  expect(await term.find({ text: /^Themes$/ })).toBeDefined()
+  await term.unmount()
+})
+
+test('a hand-edited Mine name is escaped in the banner, never drawn as markup', async ($, on) => {
+  world(on, { mine: [{ id: 'mine-d6336c', name: '<script>&x"', seed: '#d6336c' }], look: { v: 1, seed: '#d6336c' } })
+  await start($)
+  const ui = await openStudio($)
+  const source = String((await ui.find({ type: 'Svg' }))?.props.source)
+  expect(source).not.toContain('<script>')
+  expect(source).toContain('&lt;script&gt;&amp;x&quot;')
+  expect(checkSceneSvg(source)).toBeNull()
+  await ui.unmount()
+})
+
+test('the theme in use has a bold frame in its accent; the others a light one', async ($, on) => {
+  world(on, { look: { v: 1, preset: 'fjord' } })
+  await start($)
+  const ui = await openStudio($)
+  expect((await ui.find({ key: 'card:fjord' }))?.props).toMatchObject({ borderStyle: 'bold', borderColor: themeColors(themeById('fjord')!).roles?.accent })
+  expect((await ui.find({ key: 'card:midnight' }))?.props.borderStyle).toBe('round')
+  await ui.unmount()
+})
+
+test('each family chip carries its colour dot', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openStudio($)
+  for (const key of ['fam:warm', 'fam:cool', 'fam:pastel']) expect({ key, dot: (await ui.find({ key }))?.text.includes('●') }).toEqual({ key, dot: true })
+  await ui.unmount()
+})
+
+test('the whole studio sits in one frame in the accent colour', async ($, on) => {
+  world(on, { look: { v: 1, preset: 'ember' } })
+  await start($)
+  const ui = await openStudio($)
+  expect((await ui.find({ key: 'studio-frame' }))?.props).toMatchObject({ borderColor: themeColors(themeById('ember')!).roles?.accent })
   await ui.unmount()
 })
