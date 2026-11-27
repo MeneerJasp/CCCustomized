@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { FAMILIES, THEMES, themeById, themeColors } from '../hooks/library'
 import { buildTheme, validateLook } from '../hooks/look'
+import { hexToHsl } from '../hooks/palette'
 
 test('34 themes with unique ids, and every family used', () => {
   expect(THEMES).toHaveLength(34)
@@ -51,4 +52,14 @@ test('colours in the look still override the theme', () => {
 
 test('an unknown theme id is refused by name', () => {
   expect(buildTheme({ v: 1, preset: 'neon' })).toMatchObject({ ok: false, error: expect.stringContaining('preset') })
+})
+
+// Quality: themes must look different, not just change the accent on the same near-black page.
+test('dark pages differ visibly across the library', () => {
+  const pages = THEMES.filter(t => t.id !== 'contrast').map(t => themeColors(t).dark!.anchors!['surface-0'])
+  expect(new Set(pages).size).toBeGreaterThanOrEqual(30)
+  const lightness = pages.map(hex => hexToHsl(hex).l)
+  expect(Math.max(...lightness) - Math.min(...lightness)).toBeGreaterThanOrEqual(0.08)
+  const tinted = pages.filter(hex => hexToHsl(hex).s >= 0.2).length
+  expect(tinted).toBeGreaterThanOrEqual(15)
 })

@@ -72,17 +72,31 @@ export type Tuning = {
   only?: 'light' | 'dark'
   /** Saturation of the greys, 0–1. Default: a little of the colour's own. */
   greySat?: number
+  /** How light the dark-mode page is, 0.06–0.22. Default 0.085: near black. */
+  depth?: number
+  /** How light the light-mode page is, 0.86–0.96. Default 0.925. */
+  paper?: number
   anchors?: { light?: Record<string, string>; dark?: Record<string, string> }
   roles?: Partial<Record<RoleName, string>>
   /** Stronger borders and focus rings, as a high-contrast theme needs. */
   contrast?: 'more'
 }
 
-// Lightness ladders shared by every theme. Surfaces step up from the page; text keeps a wide gap to them.
-const DARK = { 'surface-0': 0.085, 'surface-1': 0.11, 'surface-2': 0.135, 'surface-3': 0.16 }
+// Lightness ladders shared by every theme. Surfaces step up from the page by 0.025; text keeps a wide gap.
+// A theme picks how dark its page is (depth) and how light its light page is (paper).
+const darkSurfaces = (depth: number) => ({
+  'surface-0': depth,
+  'surface-1': depth + 0.025,
+  'surface-2': depth + 0.05,
+  'surface-3': depth + 0.075,
+})
 const DARK_TEXT = { 'text-primary': 0.93, 'text-secondary': 0.78, 'text-muted': 0.66 }
 // Light mode: surface-2 and surface-3 must match, so surface-3 is left for makeColors to fill.
-const LIGHT = { 'surface-0': 0.925, 'surface-1': 0.95, 'surface-2': 0.975 }
+const lightSurfaces = (paper: number) => ({
+  'surface-0': paper,
+  'surface-1': Math.min(0.99, paper + 0.025),
+  'surface-2': Math.min(0.99, paper + 0.05),
+})
 const LIGHT_TEXT = { 'text-primary': 0.14, 'text-secondary': 0.3, 'text-muted': 0.4 }
 
 /** The shortest turn from one hue to another, in degrees (−180 to 180). */
@@ -105,8 +119,14 @@ export function themeFromColor(seed: string, tuning: Tuning = {}): LookColors {
     pro: hslToHex((h + 40) % 360, 0.45, 0.55),
     ...tuning.roles,
   }
-  const dark = { ...ladder(DARK, greySat), ...ladder(DARK_TEXT, greySat * 0.6), ...tuning.anchors?.dark }
-  const light = { ...ladder(LIGHT, Math.min(0.25, greySat * 1.15)), ...ladder(LIGHT_TEXT, greySat * 0.6), ...tuning.anchors?.light }
+  const depth = Math.min(0.22, Math.max(0.06, tuning.depth ?? 0.085))
+  const paper = Math.min(0.96, Math.max(0.86, tuning.paper ?? 0.925))
+  const dark = { ...ladder(darkSurfaces(depth), greySat), ...ladder(DARK_TEXT, greySat * 0.6), ...tuning.anchors?.dark }
+  const light = {
+    ...ladder(lightSurfaces(paper), Math.min(0.3, greySat * 1.15)),
+    ...ladder(LIGHT_TEXT, greySat * 0.6),
+    ...tuning.anchors?.light,
+  }
   return {
     label: tuning.label ?? `From ${seed}`,
     roles,
