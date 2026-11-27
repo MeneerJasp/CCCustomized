@@ -480,3 +480,11 @@ test('the whole studio sits in one frame in the accent colour', async ($, on) =>
   expect((await ui.find({ key: 'studio-frame' }))?.props).toMatchObject({ borderColor: themeColors(themeById('ember')!).roles?.accent })
   await ui.unmount()
 })
+
+// Never silent: if the app will not place the studio, /customize says why.
+test('when the app cannot place the studio, /customize says why', async ($, on) => {
+  world(on, {}, { refusePlace: () => 'no surface is attached' })
+  await start($)
+  const ran = (await customize($)) as { text?: string }
+  expect(ran.text).toContain('no surface is attached')
+})

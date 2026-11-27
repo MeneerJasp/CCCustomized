@@ -11,6 +11,8 @@ export const world = (
   opts: {
     root?: () => string | null
     rows?: (e: { after?: string; last?: number }) => unknown[]
+    /** Makes the fake app refuse to place a row: return why, or undefined to place it. */
+    refusePlace?: (id: string) => string | undefined
     /** Makes the fake app refuse a theme: return the refusal's message, or undefined to accept. */
     refuse?: (args: Record<string, unknown>) => string | undefined
   } = {},
@@ -66,6 +68,8 @@ export const world = (
   })
   on('ui.place', (_, e) => {
     const id = (e as { id: string }).id
+    const refusal = opts.refusePlace?.(id)
+    if (refusal !== undefined) return { value: { isPlaced: false, reason: refusal } } as never
     placed.push(id)
     return { value: { isPlaced: true, requestId: `row-${id}` } } as never
   })

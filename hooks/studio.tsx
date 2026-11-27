@@ -177,9 +177,10 @@ export async function startStudio($: EngineInterface): Promise<void> {
 
 export function registerStudio(on: On): void {
   on('command.run', { command: 'customize' }, async $ => {
-    await openStudio($)
+    const placed = await openStudio($)
     // No text: the studio is its own block in the conversation, not a line under every plugin's name.
-    return {}
+    // Never silent, though: if the app will not place it, say why.
+    return placed.isPlaced ? {} : { text: `Themes could not be shown here: ${placed.reason}` }
   }).catch(() => ({ text: 'cccustomized: the studio could not open.' }))
 
   on('ui.render', { component: 'Placed' }, async ($, e, next) => {
@@ -365,6 +366,17 @@ export function registerStudio(on: On): void {
         </Box>
         )}
         {open.more && moreRow($, el, look, await read($, pendingAtom), await read($, blocksAtom), await read($, stripAtom))}
+      </Box>
+    )
+  }).catch(($, e, next) => {
+    // If the studio cannot be drawn, show why rather than an empty row.
+    if (e.props.plugin !== 'cccustomized' || !e.props.id.startsWith('studio-')) return next(e)
+    const { Box, Text } = $.ui.resolve(e) as El
+    const reason = next.error instanceof Error ? next.error.message : String(next.error)
+    return (
+      <Box flexDirection="column" borderStyle="round" paddingX={1}>
+        <Text bold>Themes could not be drawn</Text>
+        <Text dimColor>{reason.slice(0, 400)}</Text>
       </Box>
     )
   })
