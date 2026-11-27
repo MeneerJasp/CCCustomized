@@ -23,7 +23,6 @@ export const world = (
   const closed: string[] = []
   const status: (string | undefined)[] = []
   const placed: string[] = []
-  const scrolled: unknown[] = []
   on('store.get', (_, e) => ({ value: stored[(e as { key: string }).key] }) as never)
   on('store.set', (_, e) => {
     const { key, value } = e as unknown as { key: string; value: unknown }
@@ -70,10 +69,6 @@ export const world = (
     placed.push(id)
     return { value: { isPlaced: true, requestId: `row-${id}` } } as never
   })
-  on('ui.scroll', (_, e) => {
-    scrolled.push(e)
-    return { value: {} } as never
-  })
   on('ui.status', (_, e) => {
     status.push((e as { text?: string }).text)
     return { value: undefined } as never
@@ -92,7 +87,7 @@ export const world = (
     seen.push({ op: 'clear', by: next.origin.plugin })
     return { value: { isDrawn: false, reason: 'cleared' } }
   })
-  return { seen, registered, logs, stored, opened, closed, status, placed, scrolled }
+  return { seen, registered, logs, stored, opened, closed, status, placed }
 }
 
 type Engine$ = { session: { start: (e: never) => Promise<unknown> }; tool: { call: (e: never) => Promise<unknown> } }

@@ -7,6 +7,7 @@ import { setEditing } from './edit'
 import { DASHBOARD } from './layout'
 import { loadLook, validateLook } from './look'
 import { SCENE_ALT, SCENES } from './scenes'
+import { setStrip } from './strip'
 import { type ApplyResult, applyAndSave, applyLook } from './theme'
 
 // The studio's "More" row: background, font and text size pickers, Apply now, Edit layout, Reset, and the
@@ -110,7 +111,7 @@ async function openLayoutEditor($: EngineInterface): Promise<void> {
 type El = Record<string, any>
 
 /** The More row. A plain call: the engine keeps $ out of props. */
-export function moreRow($: EngineInterface, el: El, look: Look | null, isPending: boolean, blocks: Block[]) {
+export function moreRow($: EngineInterface, el: El, look: Look | null, isPending: boolean, blocks: Block[], isStripOn: boolean) {
   const { Box, Text, Button, Select } = el
   const text = look?.style?.Text as Rule | undefined
   const font = (text?.fontFamily as string[] | undefined)?.[0] ?? 'default'
@@ -143,6 +144,7 @@ export function moreRow($: EngineInterface, el: El, look: Look | null, isPending
         {isPending && <Button key="apply-now" label="Apply now" variant="primary" onPress={() => applyNow($)} />}
         <Button key="edit-layout" label="Edit layout" onPress={() => openLayoutEditor($)} />
         <Button key="reset" label="Reset look" onPress={() => resetLook($)} />
+        <Button key="strip-toggle" label={`Theme strip: ${isStripOn ? 'on' : 'off'}`} onPress={() => setStrip($, !isStripOn)} />
       </Box>
       {blocks.length > 0 && <Text dimColor>Blocks</Text>}
       {blocks.map(b => (

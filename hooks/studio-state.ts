@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface } from 'claude-code'
+import type { EngineInterface, UiPlaceResult } from 'claude-code'
 
 import type { Family, Look, MineEntry, StudioTab, ThemeRef } from '../types'
 import { THEMES, themeById } from './library'
@@ -16,6 +16,15 @@ const queryAtom = atom({ plugin: 'cccustomized', key: 'query' } as const, '')
 const tabAtom = atom({ plugin: 'cccustomized', key: 'tab' } as const, 'all' as StudioTab)
 const familyAtom = atom({ plugin: 'cccustomized', key: 'family' } as const, null as Family | null)
 const draftAtom = atom({ plugin: 'cccustomized', key: 'draft' } as const, '')
+const rowsAtom = atom({ plugin: 'cccustomized', key: 'studioRows' } as const, { open: null as string | null, count: 0 })
+
+/** Places a fresh studio row at the end of the conversation, folding any that was open. */
+export async function openStudio($: EngineInterface): Promise<UiPlaceResult> {
+  const rows = await read($, rowsAtom)
+  const id = `studio-${rows.count + 1}`
+  await update($, rowsAtom, () => ({ open: id, count: rows.count + 1 }))
+  return $.ui.place({ id })
+}
 
 export const MAX_UNDO = 20
 export const MAX_RECENT = 12

@@ -5,6 +5,7 @@ import type { Block, BlockData, Layout, Place, SourceValues } from '../types'
 import { editView, setEditing } from './edit'
 import { blockSummary, dataFor } from './format'
 import { clampFree, DASHBOARD, DEFAULT_LAYOUT, defaultFree, FLOAT, stackFree } from './layout'
+import { stripView } from './strip'
 
 const blocksAtom = atom({ plugin: 'cccustomized', key: 'blocks' } as const, [] as Block[], { shape: 'blocks-1' })
 const layoutAtom = atom({ plugin: 'cccustomized', key: 'layout' } as const, DEFAULT_LAYOUT, { shape: 'layout-1' })
@@ -157,10 +158,16 @@ export function registerDraw(on: On): void {
     if (e.props.hasSurvey) return next(e)
     const view = await readView($)
     const blocks = placed(view, 'band')
-    if (blocks.length === 0) return next(e)
     const el = $.ui.resolve(e) as unknown as El
+    const strip = await stripView($, el as Record<string, any>, e.props.bodyColumns)
+    if (strip === null && blocks.length === 0) return next(e)
     const { Box } = el as Record<string, any>
-    return <Box flexDirection="row" gap={3}>{blocks.map(block => <BlockLine el={el} block={block} view={view} />)}</Box>
+    return (
+      <Box flexDirection="column">
+        {strip}
+        {blocks.length > 0 && <Box flexDirection="row" gap={3}>{blocks.map(block => <BlockLine el={el} block={block} view={view} />)}</Box>}
+      </Box>
+    )
   })
 
   on('command.run', { command: 'dashboard' }, async $ => {

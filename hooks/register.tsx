@@ -6,6 +6,7 @@ import { startBlocks } from './blocks'
 import { registerDraw, startDraw } from './draw'
 import { registerEdit } from './edit'
 import { registerSources, startSources } from './sources'
+import { startStrip } from './strip'
 import { registerStudio, startStudio } from './studio'
 import { loadState } from './state'
 import { refreshStatus } from './status'
@@ -24,6 +25,7 @@ export const register: Register = on => {
     await startSources($).catch(error => $.ui.log(`cccustomized: sources did not start: ${String(error)}`, { to: 'debug' }))
     await startDraw($).catch(error => $.ui.log(`cccustomized: dashboard did not start: ${String(error)}`, { to: 'debug' }))
     await startStudio($).catch(error => $.ui.log(`cccustomized: studio did not start: ${String(error)}`, { to: 'debug' }))
+    await startStrip($).catch(error => $.ui.log(`cccustomized: strip did not start: ${String(error)}`, { to: 'debug' }))
     await refreshStatus($).catch(error => $.ui.log(`cccustomized: status did not start: ${String(error)}`, { to: 'debug' }))
     return done
   })

@@ -11,6 +11,7 @@ import {
   applyDraft,
   applyRef,
   currentRef,
+  openStudio,
   readStudio,
   refKey,
   removeMine,
@@ -38,6 +39,7 @@ const queryAtom = atom({ plugin: 'cccustomized', key: 'query' } as const, '')
 const tabAtom = atom({ plugin: 'cccustomized', key: 'tab' } as const, 'all' as StudioTab)
 const familyAtom = atom({ plugin: 'cccustomized', key: 'family' } as const, null as Family | null)
 const draftAtom = atom({ plugin: 'cccustomized', key: 'draft' } as const, '')
+const stripAtom = atom({ plugin: 'cccustomized', key: 'stripOn' } as const, true)
 // Which placed studio row is open (the others show folded), and how many have been placed this session.
 const rowsAtom = atom({ plugin: 'cccustomized', key: 'studioRows' } as const, { open: null as string | null, count: 0 })
 // Per row: Show all, From a colour and More, each open or closed.
@@ -49,13 +51,6 @@ const CLOSED: Sections = { all: false, colour: false, more: false }
 /** Cards per row for the conversation's width. */
 export const perRow = (columns: number): number => (columns >= 120 ? 4 : columns >= 80 ? 3 : columns >= 44 ? 2 : 1)
 
-/** Places a fresh studio row at the end of the conversation, folding any that was open. */
-export async function openStudio($: EngineInterface): Promise<void> {
-  const rows = await read($, rowsAtom)
-  const id = `studio-${rows.count + 1}`
-  await update($, rowsAtom, () => ({ open: id, count: rows.count + 1 }))
-  await $.ui.place({ id })
-}
 
 async function foldStudio($: EngineInterface): Promise<void> {
   await update($, rowsAtom, rows => ({ ...rows, open: null }))
@@ -331,7 +326,7 @@ export function registerStudio(on: On): void {
           </Box>
         </Box>
         )}
-        {open.more && moreRow($, el, look, await read($, pendingAtom), await read($, blocksAtom))}
+        {open.more && moreRow($, el, look, await read($, pendingAtom), await read($, blocksAtom), await read($, stripAtom))}
       </Box>
     )
   })
