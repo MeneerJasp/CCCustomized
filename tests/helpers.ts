@@ -42,7 +42,13 @@ export const world = (
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000, percent: 42 }, rateLimits: [] } }) as never)
   on('session.model', () => ({ value: 'claude-test' }) as never)
   on('session.turns', () => ({ value: 1 }) as never)
-  on('session.messages', (_, e) => ({ value: opts.rows?.(e as never) ?? [] }) as never)
+  // As the app does: rows carry a uuid only on a read that names `last` or `after`.
+  on('session.messages', (_, e) => {
+    const ask = (e ?? {}) as { after?: string; last?: number }
+    const rows = (opts.rows?.(ask) ?? []) as Record<string, unknown>[]
+    const ranged = ask.after !== undefined || ask.last !== undefined
+    return { value: ranged ? rows : rows.map(({ uuid: _uuid, ...row }) => row) } as never
+  })
   on('turn.complete', () => ({ text: '' }) as never)
   on('tool.register', (_, e) => {
     registered.push(e as never)

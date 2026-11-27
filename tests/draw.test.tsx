@@ -128,19 +128,37 @@ test('/dashboard opens the pane, and again closes it', async ($, on) => {
 })
 
 // Moved here from sources.test.ts: the running values, read where a person sees them.
-test('the tool-call block counts the new rows at the end of each turn', async ($, on) => {
+// Review finding 2: the count reads a one-row anchor at start, then only the rows after it.
+const use = (id: string) => ({ tool_use_id: id, tool: 'Bash' })
+const rowsAfter: Record<string, unknown[]> = {
+  u0: [{ role: 'assistant', text: '', toolUses: [use('1'), use('2')], uuid: 'u1' }],
+  u1: [{ role: 'assistant', text: '', toolUses: [use('3')], uuid: 'u2' }],
+}
+
+test('the tool count reads a one-row anchor, then only the rows after it', async ($, on) => {
+  const asked: unknown[] = []
   world(on, { blocks: [block('calls', { title: 'Calls', source: 'tools', data: undefined })] }, {
-    rows: e =>
-      e.after === undefined
-        ? [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: '1', tool: 'Bash' }, { tool_use_id: '2', tool: 'Read' }], uuid: 'u1' }]
-        : [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: '3', tool: 'Edit' }], uuid: 'u2' }],
+    rows: e => {
+      asked.push(e)
+      if (e.last === 1) return [{ role: 'user', text: 'hi', toolUses: [], uuid: 'u0' }]
+      return e.after !== undefined ? (rowsAfter[e.after] ?? []) : []
+    },
   })
   await start($)
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' } as never)
+  expect(asked).toEqual([{ last: 1 }, { after: 'u0' }, { after: 'u1' }])
   const ui = await $.ui.mount(pane('cccustomized-dashboard', 'desktop'))
   expect(await ui.find({ text: /^3$/ })).toBeDefined()
   await ui.unmount()
+})
+
+test('with no tool-call block the transcript is never read', async ($, on) => {
+  const asked: unknown[] = []
+  world(on, { blocks: [block('prs', { title: 'Open PRs' })] }, { rows: e => (asked.push(e), []) })
+  await start($)
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+  expect(asked).toEqual([])
 })
 
 test('a clock block moves each minute; without one no timer runs', async ($, on) => {

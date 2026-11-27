@@ -50,6 +50,28 @@ export function clampFree(pos: FreePos, columns: number, rows: number): FreePos 
   return { x: Math.max(0, Math.min(pos.x, columns - w)), y: Math.max(0, Math.min(pos.y, rows - 3)), w }
 }
 
+/**
+ * Free spots that never cover each other: in order, a spot overlapping an earlier one moves down below it.
+ * `height` is how many rows a block takes.
+ */
+export function stackFree(spots: FreePos[], height = 5): FreePos[] {
+  const out: FreePos[] = []
+  for (const spot of spots) {
+    let p = { ...spot }
+    for (let moved = true; moved; ) {
+      moved = false
+      for (const q of out) {
+        if (p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + height && q.y < p.y + height) {
+          p = { ...p, y: q.y + height }
+          moved = true
+        }
+      }
+    }
+    out.push(p)
+  }
+  return out
+}
+
 const isIndex = (n: unknown, max: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= max
 
 /** One edit to the layout, from a press or a drag: checked against the blocks there are. */

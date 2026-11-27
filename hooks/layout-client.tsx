@@ -34,7 +34,7 @@ function tiles(p: DragProps): (Tile & { x: number; y: number; w: number })[] {
   const fit = Math.max(1, Math.min(wanted, Math.floor(columns / 22)))
   const w = Math.floor(columns / fit)
   const ordered = p.order.map(id => p.blocks.find(b => b.id === id)).filter((b): b is Tile => b !== undefined)
-  return ordered.map((b, i) => {
+  const placed = ordered.map((b, i) => {
     if (p.arrangement === 'free') {
       const spot = p.free[b.id] ?? { x: 0, y: i * 4, w: 24 }
       const fw = Math.min(Math.max(spot.w, 10), columns)
@@ -42,6 +42,23 @@ function tiles(p: DragProps): (Tile & { x: number; y: number; w: number })[] {
     }
     return { ...b, x: (i % fit) * w, y: TOP + Math.floor(i / fit) * TILE_ROWS, w }
   })
+  if (p.arrangement !== 'free') return placed
+  // Tiles never cover each other: in order, one overlapping an earlier tile moves down below it.
+  const out: typeof placed = []
+  for (const tile of placed) {
+    let t = tile
+    for (let moved = true; moved; ) {
+      moved = false
+      for (const q of out) {
+        if (t.x < q.x + q.w && q.x < t.x + t.w && t.y < q.y + TILE_ROWS && q.y < t.y + TILE_ROWS) {
+          t = { ...t, y: q.y + TILE_ROWS }
+          moved = true
+        }
+      }
+    }
+    out.push(t)
+  }
+  return out
 }
 
 const at = (list: ReturnType<typeof tiles>, x: number, y: number) =>

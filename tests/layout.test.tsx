@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { applyLayoutAction, clampFree, DEFAULT_LAYOUT, validateLayout } from '../hooks/layout'
+import { applyLayoutAction, clampFree, DEFAULT_LAYOUT, stackFree, validateLayout } from '../hooks/layout'
 import type { Block, Layout } from '../types'
 import { start, stat, world } from './helpers'
 
@@ -116,4 +116,12 @@ test('layout actions are checked', () => {
   expect(applyLayoutAction(base, { kind: 'reorder', id: 'ctx', index: 0 }, BLOCKS)).toMatchObject({ ok: true, value: { order: ['ctx', 'prs', 'todo'] } })
   expect(applyLayoutAction(base, { kind: 'move', id: 'prs', x: 4, y: 2 }, BLOCKS)).toMatchObject({ ok: true, value: { free: { prs: { x: 4, y: 2 } } } })
   expect(applyLayoutAction(base, 'hello', BLOCKS).ok).toBe(false)
+})
+
+// Review finding 5: Free blocks never cover each other, even when a narrow pane clamps them together.
+test('Free blocks never overlap in a narrow pane', () => {
+  const spots = stackFree([clampFree({ x: 0, y: 0, w: 24 }, 30, 500), clampFree({ x: 30, y: 0, w: 24 }, 30, 500)])
+  expect(spots[1].y).toBeGreaterThanOrEqual(spots[0].y + 4)
+  const apart = stackFree([{ x: 0, y: 0, w: 10 }, { x: 20, y: 0, w: 10 }])
+  expect(apart[1]).toEqual({ x: 20, y: 0, w: 10 })
 })

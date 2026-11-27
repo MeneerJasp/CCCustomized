@@ -37,9 +37,12 @@ export async function readSources($: EngineInterface, tools: number): Promise<So
   return JSON.parse(JSON.stringify(values)) as SourceValues
 }
 
-/** Tool uses in the rows after `after` (all rows the first time), and the newest row's uuid. */
+/**
+ * Tool uses in the rows after `after`, and the newest row's uuid. Rows carry a uuid only on a read that names
+ * `last` or `after`, so with no anchor yet (a session that started empty) it reads by `last`, once.
+ */
 async function countToolUses($: EngineInterface, after: string | null): Promise<{ count: number; upTo: string | null }> {
-  const rows = (after === null ? await $.session.messages() : await $.session.messages({ after })) as unknown
+  const rows = (after === null ? await $.session.messages({ last: 4096 }) : await $.session.messages({ after })) as unknown
   if (!Array.isArray(rows)) {
     // The anchor fell out of reach (a compaction): start again from the newest row without counting.
     const tail = (await $.session.messages({ last: 1 })) as SessionMessage[]
@@ -77,20 +80,35 @@ export async function syncClock($: EngineInterface): Promise<void> {
   }
 }
 
+async function hasToolsBlock($: EngineInterface): Promise<boolean> {
+  const blocks = await $.store.get('blocks')
+  return Array.isArray(blocks) && blocks.some(b => typeof b === 'object' && b !== null && (b as { source?: unknown }).source === 'tools')
+}
+
+/** Anchors the tool count at the newest row, so each turn reads only what came after it. */
+async function seedAnchor($: EngineInterface): Promise<void> {
+  const tail = (await $.session.messages({ last: 1 })) as SessionMessage[]
+  await update($, seenUpToAtom, () => tail.at(-1)?.uuid ?? null)
+}
+
 /** Session start step. */
 export async function startSources($: EngineInterface): Promise<void> {
   await refreshSources($)
   await syncClock($)
+  if (await hasToolsBlock($)) await seedAnchor($)
 }
 
 export function registerSources(on: On): void {
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId !== undefined) return done
-    const counted = await countToolUses($, await read($, seenUpToAtom))
-    await update($, seenUpToAtom, () => counted.upTo)
-    await update($, valuesAtom, v => ({ ...v, tools: v.tools + counted.count }))
+    // The transcript is read only while some block shows tool calls, and then only the new rows.
+    if (await hasToolsBlock($)) {
+      const counted = await countToolUses($, await read($, seenUpToAtom))
+      await update($, seenUpToAtom, () => counted.upTo)
+      await update($, valuesAtom, v => ({ ...v, tools: v.tools + counted.count }))
+    }
     await refreshSources($)
     return done
-  })
+  }).catch(($, e, next) => next(e))
 }

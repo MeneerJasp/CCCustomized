@@ -4,7 +4,7 @@ import type { EngineInterface, On } from 'claude-code'
 import type { Block, BlockData, Layout, Place, SourceValues } from '../types'
 import { editView, setEditing } from './edit'
 import { blockSummary, dataFor } from './format'
-import { clampFree, DASHBOARD, DEFAULT_LAYOUT, defaultFree, FLOAT } from './layout'
+import { clampFree, DASHBOARD, DEFAULT_LAYOUT, defaultFree, FLOAT, stackFree } from './layout'
 
 const blocksAtom = atom({ plugin: 'cccustomized', key: 'blocks' } as const, [] as Block[], { shape: 'blocks-1' })
 const layoutAtom = atom({ plugin: 'cccustomized', key: 'layout' } as const, DEFAULT_LAYOUT, { shape: 'layout-1' })
@@ -69,7 +69,7 @@ export function Arranged({ el, blocks, view, columns }: { el: El; blocks: Block[
   const arrangement = view.layout.arrangement
   if (arrangement === 'free') {
     // Free: each block at its own cell offset, kept inside the pane's width so none lands off-screen.
-    const spots = blocks.map((block, i) => clampFree(view.layout.free[block.id] ?? defaultFree(i), columns, 500))
+    const spots = stackFree(blocks.map((block, i) => clampFree(view.layout.free[block.id] ?? defaultFree(i), columns, 500)))
     const height = Math.max(4, ...spots.map(p => p.y + 5))
     return (
       <Box position="relative" height={height}>
