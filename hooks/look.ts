@@ -1,4 +1,8 @@
+import type { ThemeSetArgs } from 'claude-code'
+
 import type { Look, LookColors, LookMode } from '../types'
+import { makeColors } from './make-colors.js'
+import { PRESETS } from './presets'
 import { err, ok, type Result } from './result'
 
 // Hand-written walker over the look shape: every value from outside (Claude, a mod, the store) passes here
@@ -233,4 +237,49 @@ export function mergeLook(base: Look, patch: Look): Look {
 export function loadLook(raw: unknown): Look | null {
   const checked = validateLook(raw)
   return checked.ok ? checked.value : null
+}
+
+const makeMode = (m?: LookMode) =>
+  m && { ...(m.anchors ? { gray: { anchors: m.anchors } } : {}), ...(m.git ? { git: m.git } : {}) }
+
+/**
+ * A validated look as the theme to set: its preset first, the look's own fields over it, colours through
+ * makeColors. Refused when Desktop would not paint the palette; makeColors' other lines come back as warnings.
+ * A scene's svg stays out of the args: the Backdrop hook reads it from the stored look.
+ */
+export function buildTheme(look: Look): Result<{ args: ThemeSetArgs; warnings: string[] }> {
+  let full = look
+  if (look.preset !== undefined) {
+    const base = (PRESETS as Record<string, Look>)[look.preset]
+    if (base === undefined) return err(`preset: one of ${Object.keys(PRESETS).join(', ')}`)
+    const { preset: _preset, ...rest } = look
+    full = mergeLook(base, rest)
+  }
+  const args: Record<string, unknown> = {}
+  const warnings: string[] = []
+  if (full.colors) {
+    const c = full.colors
+    const definition = JSON.parse(JSON.stringify({
+      label: c.label ?? 'CCCustomized', roles: c.roles, light: makeMode(c.light), dark: makeMode(c.dark),
+      codeTheme: c.codeTheme, contrast: c.contrast, only: c.only,
+    }))
+    let made: ReturnType<typeof makeColors>
+    try {
+      made = makeColors(definition)
+    } catch (error) {
+      return err(`colors: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const unpainted = made.problems.find(line => line.startsWith("Desktop won't paint"))
+    if (unpainted !== undefined) return err(`colors: ${unpainted}`)
+    warnings.push(...made.problems)
+    args.colors = made.theme
+  }
+  if (full.backdrop) {
+    const b = full.backdrop
+    args.backdrop = 'scene' in b ? { scene: b.scene, ...(b.glass !== undefined ? { glass: b.glass } : {}) } : b
+  }
+  if (full.style) args.style = full.style
+  if (full.sound) args.sound = full.sound
+  if (full.overrideColorScheme) args.overrideColorScheme = full.overrideColorScheme
+  return ok({ args: args as ThemeSetArgs, warnings })
 }
