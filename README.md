@@ -4,7 +4,7 @@ Make the Claude desktop app look the way you want, and add small dashboard block
 
 ## What you can change
 
-- **Colours:** the whole app palette in light and dark mode. Start from six presets (Paper, Midnight, Forest, Ocean, Sunset, High contrast) or your own colours.
+- **Colours:** the whole app palette in light and dark mode. Pick from 34 themes in seven families (warm, cool, neutral, pastel, vivid, retro, high contrast), or type any colour (`#d6336c`, or a name like `teal`) and get a whole matching theme.
 - **Backgrounds:** a still gradient, or a slow animated scene (northern lights, rolling tide, drifting lights). Claude can also draw you a custom scene. Animation pauses when your system asks for reduced motion.
 - **Fonts and message style:** the conversation's text, headings, your messages, Claude's replies and tool-call rows. You can set the font style (sans, serif, mono, code or handwriting-like), size, weight, spacing, bubble colour, corners, borders and shadows.
 - **Blocks:** small panels showing information, placed in the sidebar dashboard, a floating panel, the row above the message box, or the status line. You edit the layout in place: preset grids, or Free to put blocks anywhere.
@@ -25,8 +25,13 @@ There is nothing else to set up. The first time Claude uses one of the plugin's 
 
 ## Use
 
-- **Ask Claude.** "Use the forest preset with a serif font", "give me the aurora background", "add a block with my weekly usage in the status line", "put my open PRs for this repo in the dashboard".
-- **`/customize`** opens a panel with colours, background, font, text size, Reset and Edit layout.
+- **Ask Claude.** "Use the Fjord theme", "make a theme from teal", "give me the aurora background", "add a block with my weekly usage in the status line", "put my open PRs for this repo in the dashboard".
+- **`/customize`** opens the Theme studio:
+  - a gallery of cards, each a small picture of the app in that theme. Press one and the whole app changes at once; **Undo** steps back (up to 20 changes).
+  - **Search** by name or family, tabs for **All**, **★ Favourites**, **Recent** and **Mine**, and family chips.
+  - **From a colour:** type a colour, see a preview, then **Make theme** or **Save to Mine**.
+  - **Surprise me** picks a theme you haven't used lately.
+  - **More**, at the bottom: background, font, text size, Reset look and Edit layout.
 - **`/dashboard`** shows or hides the dashboard.
 - **Edit layout** (on the dashboard) shows every place and what's in it. Select a block, then press a place, or drag it (desktop and terminal). Arrangements are 1, 2 or 3 columns, List, or Free. Each block can be small, medium or wide, kept per project, or removed.
 
