@@ -1,6 +1,9 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On, Register } from 'claude-code'
 
+import type { Look } from '../types'
+import { world, start as begin } from './helpers'
+
 // A second visual mod, driven by the test through two pretend tools.
 const other: Register = on => {
   on('tool.call', { tool: 'OtherSet' as never }, async ($, e) => {
@@ -59,13 +62,13 @@ test('their set fills gaps with ours, and theirs wins', WITH_OTHER, async ($, on
 })
 
 test('their set is merged even before our session start ran', WITH_OTHER, async ($, on) => {
-  const seen = engine(on, { look: OURS })
+  const seen = engine(on, { look: OURS, verified: ['colors', 'style'] })
   await otherSet($, { backdrop: { color: '#000000' } })
   expect(seen.at(-1)).toMatchObject({ by: 'other-mod', args: { backdrop: { color: '#000000' }, colors: { label: 'Ours' } } })
 })
 
 test('their scene is never re-sent by us: our session start then sets nothing', WITH_OTHER, async ($, on) => {
-  const seen = engine(on, { look: OURS })
+  const seen = engine(on, { look: OURS, verified: ['colors', 'style'] })
   await otherSet($, { backdrop: { scene: 'lagoon' } })
   await start($)
   expect(seen).toHaveLength(1)
@@ -126,4 +129,24 @@ test('a sound the build refuses is dropped and the rest still set', async ($, on
   await start($)
   expect(seen).toHaveLength(1)
   expect(seen[0].args).toMatchObject({ style: { Text: { fontSize: 16 } } })
+})
+
+// Review finding 1: a look the app refused must never ride along in another mod's call.
+test('a sound the app refuses is not stored, and their next set still succeeds', WITH_OTHER, async ($, on) => {
+  const { seen, stored } = world(on, { look: { ...OURS, sound: { ambience: { layers: [{ drone: 1 }] } } } }, {
+    refuse: args => ('sound' in args ? 'sound: out of range' : undefined),
+  })
+  await begin($)
+  expect((stored.look as Look).sound).toBeUndefined()
+  expect(stored.verified).toEqual(expect.arrayContaining(['colors', 'style']))
+  expect(stored.verified).not.toContain('sound')
+  await otherSet($, { backdrop: { color: '#000000' } })
+  expect(seen.at(-1)).toMatchObject({ by: 'other-mod', args: { backdrop: { color: '#000000' }, colors: { label: 'Ours' } } })
+  expect(seen.at(-1)?.args?.sound).toBeUndefined()
+})
+
+test('before the app ever accepted ours, their set passes through unchanged', WITH_OTHER, async ($, on) => {
+  const seen = engine(on, { look: OURS })
+  await otherSet($, { backdrop: { color: '#000000' } })
+  expect(seen).toEqual([{ op: 'set', by: 'other-mod', args: { backdrop: { color: '#000000' } } }])
 })

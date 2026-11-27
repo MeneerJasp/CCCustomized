@@ -12,9 +12,12 @@ const SELF = 'cccustomized'
 const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as Look | null, { shape: 'look-1' })
 const othersAtom = atom({ plugin: 'cccustomized', key: 'others' } as const, null as Others)
 const pendingAtom = atom({ plugin: 'cccustomized', key: 'pending' } as const, false)
+// Our attributes the app has accepted. Only these ride along in another mod's call: an attribute
+// the app refused would make it refuse their whole theme too.
+const verifiedAtom = atom({ plugin: 'cccustomized', key: 'verified' } as const, [] as string[])
 
 export type ApplyResult =
-  | { applied: true; dropped: string[] }
+  | { applied: true; dropped: string[]; accepted: string[] }
   | { applied: false; pending: true; by: string }
   | { applied: false; error: string }
 
@@ -32,21 +35,21 @@ const ourArgs = (look: Look | null): { args: Args } | { error: string } => {
   return built.ok ? { args: built.value.args as Args } : { error: built.error }
 }
 
-/** Sets args, dropping sound then style if this build refuses them. */
-async function setWithFallback($: EngineInterface, args: Args): Promise<string[]> {
+/** Sets args, dropping sound then style if the app refuses them. Says what it dropped and what it sent. */
+async function setWithFallback($: EngineInterface, args: Args): Promise<{ dropped: string[]; sent: string[] }> {
   const dropped: string[] = []
   let attempt = { ...args }
   for (;;) {
     try {
       await $.theme.set(attempt as ThemeSetArgs)
-      return dropped
+      return { dropped, sent: Object.keys(attempt) }
     } catch (error) {
       const next = 'sound' in attempt ? 'sound' : 'style' in attempt ? 'style' : undefined
       if (next === undefined) throw error
       const { [next]: _gone, ...rest } = attempt
       attempt = rest
       dropped.push(next)
-      if (Object.keys(attempt).length === 0) return dropped
+      if (Object.keys(attempt).length === 0) return { dropped, sent: [] }
     }
   }
 }
@@ -72,11 +75,15 @@ export async function applyLook($: EngineInterface, look: Look | null, opts: { f
     const { backdrop: _theirScene, ...rest } = theirs
     args = { ...ours.args, ...rest }
     if (ours.args.backdrop === undefined) delete args.backdrop
+    // Their scene is gone now: later changes must not wait for it again.
+    await update($, othersAtom, () => ({ plugin: others!.plugin, args: rest }))
   }
   if (Object.keys(args).length === 0) await $.theme.clear()
-  const dropped = Object.keys(args).length === 0 ? [] : await setWithFallback($, args)
+  const { dropped, sent } = Object.keys(args).length === 0 ? { dropped: [], sent: [] } : await setWithFallback($, args)
   await update($, pendingAtom, () => false)
-  return { applied: true, dropped }
+  // Ours that the app took: sent, and not overridden by theirs.
+  const accepted = Object.keys(ours.args).filter(key => sent.includes(key) && args[key] === ours.args[key])
+  return { applied: true, dropped, accepted }
 }
 
 /** Stores a look (null: none) and hands it to the drawings. */
@@ -86,12 +93,25 @@ export async function saveLook($: EngineInterface, look: Look | null): Promise<v
   await update($, lookAtom, () => look)
 }
 
-/** Applies a look and stores it only when it was applied or is waiting (pending): a refused look changes nothing. */
+/**
+ * Applies a look and stores it when it was applied or is waiting (pending). What the app refused is not
+ * stored, and the attributes it accepted are recorded as verified. A refused look changes nothing.
+ */
 export async function applyAndSave($: EngineInterface, look: Look | null, opts: { force?: boolean } = {}): Promise<ApplyResult> {
   const result = await applyLook($, look, opts)
-  if (!('error' in result)) await saveLook($, look)
+  if ('error' in result) return result
+  if (!result.applied) {
+    await saveLook($, look)
+    return result
+  }
+  const kept = look === null ? null : (Object.fromEntries(Object.entries(look).filter(([key]) => !result.dropped.includes(key))) as Look)
+  await saveLook($, kept)
+  await $.store.set('verified', result.accepted)
+  await update($, verifiedAtom, () => result.accepted)
   return result
 }
+
+const verifiedOf = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter((k): k is string => typeof k === 'string') : [])
 
 /** Which attributes another mod controls now, for /customize and the look tool. */
 export const controlledBy = (others: Others): { attr: string; plugin: string }[] =>
@@ -106,7 +126,9 @@ export function registerTheme(on: On): void {
     await update($, othersAtom, () => ({ plugin: by, args: theirs }))
     const ours = ourArgs(loadLook(await $.store.get('look')))
     if ('error' in ours) return next(e)
-    return next({ ...ours.args, ...theirs } as ThemeSetArgs)
+    const verified = verifiedOf(await $.store.get('verified'))
+    const safe = Object.fromEntries(Object.entries(ours.args).filter(([key]) => verified.includes(key)))
+    return next({ ...safe, ...theirs } as ThemeSetArgs)
   }).catch(($, e, next) => next(e))
 
   // Their clear: let it through, forget theirs, and keep our look standing alone.
@@ -115,7 +137,7 @@ export function registerTheme(on: On): void {
     const cleared = await next(e)
     await update($, othersAtom, () => null)
     const look = loadLook(await $.store.get('look'))
-    if (look !== null) await applyLook($, look)
+    if (look !== null) await applyAndSave($, look)
     return cleared
   }).catch(($, e, next) => next(e))
 
@@ -125,5 +147,5 @@ export function registerTheme(on: On): void {
 export async function startTheme($: EngineInterface): Promise<void> {
   const look = loadLook(await $.store.get('look'))
   const others = await read($, othersAtom)
-  if (look !== null && !hasScene(others?.args)) await applyLook($, look)
+  if (look !== null && !hasScene(others?.args)) await applyAndSave($, look)
 }

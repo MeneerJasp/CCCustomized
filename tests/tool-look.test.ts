@@ -166,3 +166,15 @@ test('an unknown action is refused', async ($, on) => {
   await start($)
   expect(await look($, { action: 'paint' })).toMatchObject({ isError: true })
 })
+
+// Review finding 3: once Apply now replaced their background, later changes apply at once.
+test('after apply now, a later set applies straight away', WITH_OTHER, async ($, on) => {
+  const { seen } = engine(on, { look: { v: 1, preset: 'ocean' } })
+  await start($)
+  await $.tool.call({ tool: 'OtherSet', args: { backdrop: { scene: 'lagoon' } } } as never)
+  await look($, { action: 'apply_now' })
+  const before = seen.length
+  const ran = await look($, { action: 'set', look: { v: 1, preset: 'forest' }, merge: false })
+  expect(ran.result).toContain('Applied')
+  expect(seen.length).toBe(before + 1)
+})

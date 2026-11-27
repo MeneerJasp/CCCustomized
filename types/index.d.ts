@@ -100,6 +100,7 @@ declare module 'claude-code' {
       editing: boolean
       selected: string | null
       notice: string | null
+      verified: string[]
       pending: boolean
     }
   }

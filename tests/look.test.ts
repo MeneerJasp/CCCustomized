@@ -112,3 +112,22 @@ test('loadLook of anything invalid is null, without throwing', () => {
 test('loadLook of a valid look returns it', () => {
   expect(loadLook({ v: 1, preset: 'paper' })).toEqual({ v: 1, preset: 'paper' })
 })
+
+// Review finding 4: names every object inherits are not fields.
+test('inherited names are not fields', () => {
+  for (const key of ['constructor', 'toString', 'hasOwnProperty', 'valueOf']) {
+    expect({ key, ok: validateLook({ v: 1, style: { Text: { [key]: 1 } } }).ok }).toEqual({ key, ok: false })
+    expect({ key, ok: validateLook({ v: 1, [key]: 1 }).ok }).toEqual({ key, ok: false })
+  }
+})
+
+test('shadows use the app ranges: x and y -16 to 16, blur 0 to 32', () => {
+  expect(validateLook({ v: 1, style: { UserMessage: { shadow: { x: 20, color: '#000000' } } } }).ok).toBe(false)
+  expect(validateLook({ v: 1, style: { UserMessage: { shadow: { blur: 40, color: '#000000' } } } }).ok).toBe(false)
+  expect(validateLook({ v: 1, style: { UserMessage: { shadow: { x: 16, y: -16, blur: 32, color: '#000000' } } } }).ok).toBe(true)
+})
+
+test('a style over 65536 characters is refused, naming style', () => {
+  const heavy = { backgroundColor: '#ffffff', fill: { vector: { note: 'x'.repeat(19_900) } } }
+  expect(validateLook({ v: 1, style: { UserMessage: [heavy, heavy, heavy, heavy] } })).toMatchObject({ ok: false, error: expect.stringContaining('style') })
+})

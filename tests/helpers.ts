@@ -8,7 +8,12 @@ export type Seen = { op: 'set' | 'clear'; by: string; args?: Record<string, unkn
 export const world = (
   on: On,
   store: Record<string, unknown> = {},
-  opts: { root?: () => string | null; rows?: (e: { after?: string; last?: number }) => unknown[] } = {},
+  opts: {
+    root?: () => string | null
+    rows?: (e: { after?: string; last?: number }) => unknown[]
+    /** Makes the fake app refuse a theme: return the refusal's message, or undefined to accept. */
+    refuse?: (args: Record<string, unknown>) => string | undefined
+  } = {},
 ) => {
   const seen: Seen[] = []
   const registered: { name: string; description: string }[] = []
@@ -61,6 +66,8 @@ export const world = (
     return { value: undefined } as never
   })
   on('theme.set', (_, e, next) => {
+    const refusal = opts.refuse?.(e as unknown as Record<string, unknown>)
+    if (refusal !== undefined) throw new Error(refusal)
     seen.push({ op: 'set', by: next.origin.plugin, args: e as unknown as Record<string, unknown> })
     return { value: { isDrawn: true, requestId: 't' } }
   })

@@ -44,9 +44,9 @@ const fields = (value: unknown, path: string, checks: Record<string, Check>): Ra
   const o = obj(value, path)
   for (const [key, field] of Object.entries(o)) {
     const at = path ? `${path}.${key}` : key
-    const check = checks[key]
-    if (check === undefined) fail(at, 'not a known field here')
-    check(field, at)
+    // hasOwn, so names every object inherits (constructor, toString, ...) are not fields.
+    if (!Object.hasOwn(checks, key)) fail(at, 'not a known field here')
+    checks[key](field, at)
   }
   return o
 }
@@ -141,7 +141,8 @@ const radius: Check = (value, path) => {
 }
 const shadow: Check = (value, path) => {
   if (value === 'none') return
-  fields(value, path, { x: num(-48, 48), y: num(-48, 48), blur: num(0, 48), color: styleColor })
+  // The app's own ranges (ThemeBoxRule.shadow): a value outside them makes it refuse the whole theme.
+  fields(value, path, { x: num(-16, 16), y: num(-16, 16), blur: num(0, 32), color: styleColor })
   if (!('color' in obj(value, path))) fail(`${path}.color`, 'required')
 }
 
@@ -179,14 +180,29 @@ const rules = (checks: Record<string, Check>): Check => (value, path) => {
   value.forEach((r, i) => rule(checks)(r, `${path}[${i}]`))
 }
 
-const style: Check = (value, path) =>
-  void fields(value, path, {
+const leaves = (v: unknown): number =>
+  Array.isArray(v)
+    ? v.reduce((n: number, x) => n + leaves(x), 0)
+    : typeof v === 'object' && v !== null
+      ? Object.values(v).reduce((n: number, x) => n + leaves(x), 0)
+      : 1
+
+// The app refuses a style past these sizes, and with it the whole theme.
+const MAX_STYLE_VALUES = 1500
+const MAX_STYLE_CHARS = 65_536
+
+const style: Check = (value, path) => {
+  fields(value, path, {
     Text: rule(TYPE),
     Heading: rule(TYPE),
     UserMessage: rules(MESSAGE),
     AssistantMessage: rules(MESSAGE),
     ToolUse: rule(TOOL),
   })
+  if (leaves(value) > MAX_STYLE_VALUES || JSON.stringify(value).length > MAX_STYLE_CHARS) {
+    fail(path, `at most ${MAX_STYLE_VALUES} values and ${MAX_STYLE_CHARS} characters in all`)
+  }
+}
 
 const LOOK: Record<string, Check> = {
   v: (value, path) => {
