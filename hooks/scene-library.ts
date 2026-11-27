@@ -10,6 +10,7 @@ import { type Kit, sceneKit, twice } from './scene-kit'
 export type BgEntry = { id: string; name: string; group: BgGroup; alt: string; backdrop: LookBackdrop; svg: string }
 
 export const BG_GROUPS: [BgGroup, string][] = [
+  ['live', 'Live'],
   ['nature', 'Nature'],
   ['space', 'Space'],
   ['cozy', 'Cozy'],
@@ -46,9 +47,9 @@ const starDots = (k: Kit, count: number, area: [number, number, number, number],
 
 // ── Nature ──────────────────────────────────────────────────────────────────────────────────────────
 
-function aurora(): string {
+function aurora(id = 'aurora'): string {
   const k = sceneKit(
-    'aurora',
+    id,
     {
       dark: { sky0: '#0b1026', sky1: '#1a2340', a: '#3ee8b5', b: '#57c7ff', c: '#7b6cff', star: '#e8ecff' },
       light: { sky0: '#dfe6f5', sky1: '#f2f4fb', a: '#2fbf93', b: '#4a8ff0', c: '#8a7cf0', star: '#8a94c0' },
@@ -82,9 +83,10 @@ function aurora(): string {
   return k.svg(rules, defs, body)
 }
 
-function tide(): string {
+/** `more` adds to the drawing, in this scene's colours (a live tide's frozen ripple). */
+function tide(id = 'tide', more: (k: Kit) => string = () => ''): string {
   const k = sceneKit(
-    'tide',
+    id,
     {
       dark: { sky0: '#0c1d2a', sky1: '#12303f', line: '#7fd3e6', deep: '#4aa6c4' },
       light: { sky0: '#e4f0f4', sky1: '#f4f9fb', line: '#3c8fab', deep: '#5aa9c2' },
@@ -105,7 +107,8 @@ function tide(): string {
     s.body +
     `<g ${k.c('roll-1')}>${wave('line', 'M-100 120 Q 100 90 300 120 T 700 120 T 1100 120 T 1500 120 T 1900 120')}${wave('deep', 'M-100 170 Q 100 140 300 170 T 700 170 T 1100 170 T 1500 170 T 1900 170')}</g>` +
     `<g ${k.c('roll-2')}>${wave('line', 'M-100 230 Q 120 200 340 230 T 780 230 T 1220 230 T 1660 230 T 2100 230')}${wave('deep', 'M-100 290 Q 120 260 340 290 T 780 290 T 1220 290 T 1660 290 T 2100 290')}</g>` +
-    `<g ${k.c('roll-3')}>${wave('deep', 'M-100 60 Q 140 35 380 60 T 860 60 T 1340 60 T 1820 60')}</g>`
+    `<g ${k.c('roll-3')}>${wave('deep', 'M-100 60 Q 140 35 380 60 T 860 60 T 1340 60 T 1820 60')}</g>` +
+    more(k)
   return k.svg(rules, s.defs, body)
 }
 
@@ -555,9 +558,10 @@ function rainyWindow(): string {
 
 // ── Abstract ────────────────────────────────────────────────────────────────────────────────────────
 
-function mesh(): string {
+/** `more` adds to the drawing, in this scene's colours (a follow light's resting glow). */
+function mesh(id = 'mesh', more: (k: Kit) => string = () => ''): string {
   const k = sceneKit(
-    'mesh',
+    id,
     {
       dark: { bg: '#0c0a16', m1: '#6a4cff', m2: '#ff4f8b', m3: '#00c2b2', m4: '#ffb34d' },
       light: { bg: '#f7f4fb', m1: '#b3a3ff', m2: '#ffadc8', m3: '#8be3d9', m4: '#ffd59a' },
@@ -571,7 +575,7 @@ function mesh(): string {
     [300, 900, 540, 'm4', 'translate(210px,-130px)', 89],
   ]
   const rules = spots.map(([, , , , to, sec], i) => k.move(`go-${i + 1}`, 'translate(0px,0px)', to) + k.play(`mv-${i + 1}`, `go-${i + 1}`, sec, ALT)).join('')
-  const body = `<rect ${k.f('bg')} width="1600" height="1000"/>` + spots.map(([x, y, r, role], i) => `<circle ${k.c(`mv-${i + 1}`)} cx="${x}" cy="${y}" r="${r}" fill="${k.url(role)}"/>`).join('')
+  const body = `<rect ${k.f('bg')} width="1600" height="1000"/>` + spots.map(([x, y, r, role], i) => `<circle ${k.c(`mv-${i + 1}`)} cx="${x}" cy="${y}" r="${r}" fill="${k.url(role)}"/>`).join('') + more(k)
   return k.svg(rules, spots.map(([, , , role]) => glow(k, role, role, 0.6)).join(''), body)
 }
 
@@ -772,6 +776,17 @@ const stillPicture = (id: string, radial: boolean): string => {
 const scene = (id: string, name: string, group: BgGroup, alt: string, svg: string): BgEntry => ({ id, name, group, alt, backdrop: { scene: `ccc-${id}` }, svg })
 
 export const BACKGROUNDS: BgEntry[] = [
+  // Live: a shader on the graphics card (hooks/shaders) plays over these drawings on the desktop; anywhere it
+  // cannot (the phone, Reduce Motion, a shader that fails or runs slow) the drawing shows alone, finished.
+  scene(
+    'live-tide',
+    'Rippling tide',
+    'live',
+    'Water that ripples where you click and parts around your pointer',
+    tide('live-tide', k => `<g ${k.k('line')} fill="none" stroke-width="2">${[50, 110, 180].map((r, i) => `<circle cx="1220" cy="300" r="${r}" opacity="${0.4 - i * 0.12}"/>`).join('')}</g>`),
+  ),
+  scene('live-light', 'Follow light', 'live', 'A soft light that drifts after your pointer over glowing colour', mesh('live-light', k => `<circle cx="420" cy="320" r="340" fill="${k.url('m4')}" opacity="0.6"/>`)),
+  scene('live-aurora', 'Live aurora', 'live', 'Northern lights that flow and shimmer across the stars', aurora('live-aurora')),
   scene('aurora', 'Northern lights', 'nature', 'Slow northern lights over a starry sky', aurora()),
   scene('tide', 'Tide', 'nature', 'Slow wave lines rolling across calm water', tide()),
   scene('rain', 'Soft rain', 'nature', 'Thin lines of rain falling softly', rain()),

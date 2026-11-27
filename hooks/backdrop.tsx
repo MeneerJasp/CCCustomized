@@ -23,6 +23,15 @@ export function registerBackdrop(on: On): void {
     // Backdrops are drawn by the desktop and phone apps alone; narrowing the surface narrows the element table.
     if (svg === undefined || (e.surface !== 'desktop' && e.surface !== 'mobile')) return next(e)
     const { Svg } = $.ui.resolve(e)
-    return <Svg source={svg} alt={SCENE_ALT[scene] ?? 'A background'} />
+    const picture = <Svg source={svg} alt={SCENE_ALT[scene] ?? 'A background'} />
+    // A live background plays its shader on the desktop. The engine reads each file off the element itself, so
+    // every one is written out here; anywhere else, the picture shows alone.
+    if (e.surface === 'desktop') {
+      const { Shader } = $.ui.resolve(e)
+      if (scene === 'ccc-live-tide') return <Shader module="./shaders/tide.ts">{picture}</Shader>
+      if (scene === 'ccc-live-light') return <Shader module="./shaders/light.ts">{picture}</Shader>
+      if (scene === 'ccc-live-aurora') return <Shader module="./shaders/aurora.ts">{picture}</Shader>
+    }
+    return picture
   })
 }

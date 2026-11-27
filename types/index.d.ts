@@ -45,7 +45,7 @@ export type ThemeRef = { kind: 'library'; id: string } | { kind: 'seed'; seed: s
 export type MineEntry = { id: string; name: string; seed: string }
 export type StudioTab = 'all' | 'fav' | 'recent' | 'mine'
 export type StudioView = 'themes' | 'backgrounds'
-export type BgGroup = 'nature' | 'space' | 'cozy' | 'abstract' | 'retro' | 'still'
+export type BgGroup = 'live' | 'nature' | 'space' | 'cozy' | 'abstract' | 'retro' | 'still'
 /** A background Claude drew for the person, kept in My backgrounds. */
 export type MyScene = { id: string; name: string; svg: string }
 

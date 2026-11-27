@@ -84,3 +84,27 @@ test('ccc-custom draws the stored look\'s svg', async ($, on) => {
   expect((await ui.find({ type: 'Svg' }))?.props).toMatchObject({ source: CUSTOM })
   await ui.unmount()
 })
+
+const LIVE: [string, string][] = [
+  ['ccc-live-tide', 'hooks/shaders/tide.ts'],
+  ['ccc-live-light', 'hooks/shaders/light.ts'],
+  ['ccc-live-aurora', 'hooks/shaders/aurora.ts'],
+]
+
+test('a live background plays its shader on the desktop, over a finished picture', async $ => {
+  for (const [scene, file] of LIVE) {
+    const ui = await $.ui.mount(backdrop(scene, 'cccustomized'))
+    expect({ scene, shader: (await ui.find({ type: 'Shader' }))?.props.module }).toEqual({ scene, shader: file })
+    expect((await ui.find({ type: 'Svg' }))?.props.source).toBe(SCENES[scene])
+    await ui.unmount()
+  }
+})
+
+test('the phone app gets the live background as its picture alone', async $ => {
+  for (const [scene] of LIVE) {
+    const ui = await $.ui.mount({ ...backdrop(scene, 'cccustomized'), surface: 'mobile' })
+    expect(await ui.find({ type: 'Shader' })).toBeUndefined()
+    expect((await ui.find({ type: 'Svg' }))?.props.source).toBe(SCENES[scene])
+    await ui.unmount()
+  }
+})

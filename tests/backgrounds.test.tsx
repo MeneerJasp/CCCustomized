@@ -47,10 +47,10 @@ test('pressing a card applies its background and keeps the theme; Undo brings ba
 })
 
 test('No background takes only the background off', async ($, on) => {
-  const { stored } = world(on, { look: { v: 1, preset: 'fjord', backdrop: { scene: 'ccc-tide' } } })
+  const { stored } = world(on, { look: { v: 1, preset: 'fjord', backdrop: { scene: 'ccc-live-tide' } } })
   await start($)
   const ui = await openBackgrounds($)
-  expect((await ui.find({ key: 'bg:tide' }))?.text).toContain('✓')
+  expect((await ui.find({ key: 'bg:live-tide' }))?.text).toContain('✓')
   await ui.press({ key: 'bg:none' })
   expect(stored.look).toEqual({ v: 1, preset: 'fjord' })
   expect((await ui.find({ key: 'bg:none' }))?.text).toContain('✓')

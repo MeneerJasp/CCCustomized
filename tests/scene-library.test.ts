@@ -72,3 +72,7 @@ test('still backgrounds are grounds the app draws itself, in the theme colours',
 test('a look with any library background validates', () => {
   for (const b of BACKGROUNDS) expect({ id: b.id, ok: validateLook({ v: 1, backdrop: b.backdrop }).ok }).toEqual({ id: b.id, ok: true })
 })
+
+test('the Live group holds the backgrounds that play on the graphics card', () => {
+  expect(BACKGROUNDS.filter(b => b.group === 'live').map(b => b.id)).toEqual(['live-tide', 'live-light', 'live-aurora'])
+})
