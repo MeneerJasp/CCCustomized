@@ -4,15 +4,19 @@ import type { Register } from 'claude-code'
 import { registerBackdrop } from './backdrop'
 import { loadState } from './state'
 import { registerTheme, startTheme } from './theme'
+import { registerTools, startTools } from './tools'
 
 export const register: Register = on => {
   // The engine allows one session.start hook per plugin: it runs every module's start step in order.
+  // Each step stands alone: one that fails (say, a host that refuses tool registration) leaves the rest running.
   on('session.start', async ($, e, next) => {
     await loadState($)
     const done = await next(e)
-    await startTheme($)
+    await startTools($).catch(error => $.ui.log(`cccustomized: tools did not start: ${String(error)}`, { to: 'debug' }))
+    await startTheme($).catch(error => $.ui.log(`cccustomized: theme did not start: ${String(error)}`, { to: 'debug' }))
     return done
   })
   registerTheme(on)
+  registerTools(on)
   registerBackdrop(on)
 }
