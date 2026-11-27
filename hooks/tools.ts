@@ -1,15 +1,14 @@
-import { atom, read, update } from 'claude-code'
+import { atom, read } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import type { Look, Others, Place } from '../types'
+import type { Others, Place } from '../types'
 import { hasFullRights, loadBlocks, MAX_BLOCKS, MAX_PER_MOD, removeBlock, setBlockData, upsertBlock } from './blocks'
 import { PLACES, validateLayout } from './layout'
 import { loadLook, mergeLook, validateLook } from './look'
 import { PRESETS } from './presets'
 import { SCENES } from './scenes'
-import { applyLook, type ApplyResult, controlledBy } from './theme'
+import { applyAndSave, applyLook, type ApplyResult, controlledBy } from './theme'
 
-const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as Look | null, { shape: 'look-1' })
 const othersAtom = atom({ plugin: 'cccustomized', key: 'others' } as const, null as Others)
 const pendingAtom = atom({ plugin: 'cccustomized', key: 'pending' } as const, false)
 
@@ -87,12 +86,6 @@ export async function startTools($: EngineInterface): Promise<void> {
   await $.tool.register({ name: 'blocks', description: BLOCKS_DESCRIPTION, inputSchema: BLOCKS_SCHEMA })
 }
 
-async function saveLook($: EngineInterface, look: Look | null): Promise<void> {
-  if (look === null) await $.store.delete('look')
-  else await $.store.set('look', look)
-  await update($, lookAtom, () => look)
-}
-
 const say = (result: Exclude<ApplyResult, { error: string }>, done: string): string =>
   result.applied
     ? `${done}${result.dropped.length > 0 ? ` This app version can't use ${result.dropped.join(' and ')}; the rest is applied.` : ''}`
@@ -120,15 +113,13 @@ export function registerTools(on: On): void {
         const merged = input.merge === false || stored === null ? given.value : mergeLook(stored, given.value)
         const checked = validateLook(merged)
         if (!checked.ok) return refuse(`look.${checked.error}`)
-        const result = await applyLook($, checked.value)
+        const result = await applyAndSave($, checked.value)
         if ('error' in result) return refuse(result.error)
-        await saveLook($, checked.value)
         return answer(say(result, 'Applied.'))
       }
       case 'reset': {
-        const result = await applyLook($, null, { force: input.force === true })
+        const result = await applyAndSave($, null, { force: input.force === true })
         if ('error' in result) return refuse(result.error)
-        await saveLook($, null)
         return answer(say(result, 'Your look is removed.'))
       }
       case 'apply_now': {

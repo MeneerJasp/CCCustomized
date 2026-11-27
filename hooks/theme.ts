@@ -9,6 +9,7 @@ import { buildTheme, loadLook } from './look'
 // (a scene belongs to whoever made the call, so re-sending it under our name would blank it).
 
 const SELF = 'cccustomized'
+const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as Look | null, { shape: 'look-1' })
 const othersAtom = atom({ plugin: 'cccustomized', key: 'others' } as const, null as Others)
 const pendingAtom = atom({ plugin: 'cccustomized', key: 'pending' } as const, false)
 
@@ -76,6 +77,20 @@ export async function applyLook($: EngineInterface, look: Look | null, opts: { f
   const dropped = Object.keys(args).length === 0 ? [] : await setWithFallback($, args)
   await update($, pendingAtom, () => false)
   return { applied: true, dropped }
+}
+
+/** Stores a look (null: none) and hands it to the drawings. */
+export async function saveLook($: EngineInterface, look: Look | null): Promise<void> {
+  if (look === null) await $.store.delete('look')
+  else await $.store.set('look', look)
+  await update($, lookAtom, () => look)
+}
+
+/** Applies a look and stores it only when it was applied or is waiting (pending): a refused look changes nothing. */
+export async function applyAndSave($: EngineInterface, look: Look | null, opts: { force?: boolean } = {}): Promise<ApplyResult> {
+  const result = await applyLook($, look, opts)
+  if (!('error' in result)) await saveLook($, look)
+  return result
 }
 
 /** Which attributes another mod controls now, for /customize and the look tool. */

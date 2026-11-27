@@ -99,6 +99,7 @@ declare module 'claude-code' {
       others: Others
       editing: boolean
       selected: string | null
+      notice: string | null
       pending: boolean
     }
   }
