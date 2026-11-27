@@ -112,8 +112,7 @@ export async function undoLook($: EngineInterface): Promise<void> {
     await note($, 'Nothing to undo')
     return
   }
-  const previous = stack[stack.length - 1]
-  const result = await tryApply($, previous)
+  const result = await tryApply($, stack.at(-1) ?? null)
   if ('error' in result) {
     await note($, `Couldn't undo: ${result.error}`)
     return

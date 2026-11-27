@@ -46,7 +46,10 @@ export function parseColor(input: string): string | null {
 
 /** #rrggbb as hue (0–360), saturation and lightness (0–1). */
 export function hexToHsl(hex: string): { h: number; s: number; l: number } {
-  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+  const channel = (at: number) => parseInt(hex.slice(at, at + 2), 16) / 255
+  const r = channel(1)
+  const g = channel(3)
+  const b = channel(5)
   const max = Math.max(r, g, b)
   const min = Math.min(r, g, b)
   const l = (max + min) / 2

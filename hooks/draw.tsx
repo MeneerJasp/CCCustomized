@@ -74,7 +74,7 @@ export function Arranged({ el, blocks, view, columns }: { el: El; blocks: Block[
     return (
       <Box position="relative" height={height}>
         {blocks.map((block, i) => (
-          <Box key={`free-${block.id}`} position="absolute" top={spots[i].y} left={spots[i].x} width={spots[i].w}>
+          <Box key={`free-${block.id}`} position="absolute" top={spots[i]?.y ?? 0} left={spots[i]?.x ?? 0} width={spots[i]?.w ?? columns}>
             <BlockView el={el} block={block} view={view} width="100%" />
           </Box>
         ))}

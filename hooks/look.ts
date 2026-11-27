@@ -46,8 +46,9 @@ const fields = (value: unknown, path: string, checks: Record<string, Check>): Ra
   for (const [key, field] of Object.entries(o)) {
     const at = path ? `${path}.${key}` : key
     // hasOwn, so names every object inherits (constructor, toString, ...) are not fields.
-    if (!Object.hasOwn(checks, key)) fail(at, 'not a known field here')
-    checks[key](field, at)
+    const check = Object.hasOwn(checks, key) ? checks[key] : undefined
+    if (check === undefined) return fail(at, 'not a known field here')
+    check(field, at)
   }
   return o
 }

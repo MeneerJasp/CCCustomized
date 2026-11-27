@@ -26,7 +26,7 @@ test('an owner given in the input is ignored', async ($, on) => {
   const { stored } = world(on)
   await start($)
   await blocks($, { action: 'upsert', block: stat('x', { owner: 'someone-else', updatedAt: 5 }) })
-  expect((stored.blocks as StoredBlock[])[0].owner).toBe('claude')
+  expect((stored.blocks as StoredBlock[])[0]?.owner).toBe('claude')
 })
 
 test('the 25th block is refused', async ($, on) => {
@@ -53,7 +53,7 @@ test("a mod cannot change or remove another owner's block", WITH_MOD, async ($, 
   expect(logs.at(-1)).toContain('belongs to claude')
   await asMod($, { action: 'upsert', block: stat('prs', { data: { value: '7' } }) })
   expect(logs.at(-1)).toContain('belongs to claude')
-  expect((stored.blocks as StoredBlock[])[0].data).toEqual({ value: '1' })
+  expect((stored.blocks as StoredBlock[])[0]?.data).toEqual({ value: '1' })
 })
 
 test("a mod's get lists only its own blocks", WITH_MOD, async ($, on) => {
@@ -100,7 +100,7 @@ test('per-project data is kept apart per project and survives switching', async 
   root = '/a'
   expect(stored['project:/a']).toEqual({ prs: { value: '3' } })
   expect(stored['project:/b']).toEqual({ prs: { value: '5' } })
-  expect((stored.blocks as StoredBlock[])[0].data).toBeUndefined()
+  expect((stored.blocks as StoredBlock[])[0]?.data).toBeUndefined()
 })
 
 test('the 51st project drops the oldest project data', async ($, on) => {

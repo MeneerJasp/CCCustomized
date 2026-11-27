@@ -56,7 +56,7 @@ test('an unknown theme id is refused by name', () => {
 
 // Quality: themes must look different, not just change the accent on the same near-black page.
 test('dark pages differ visibly across the library', () => {
-  const pages = THEMES.filter(t => t.id !== 'contrast').map(t => themeColors(t).dark!.anchors!['surface-0'])
+  const pages = THEMES.filter(t => t.id !== 'contrast').map(t => themeColors(t).dark?.anchors?.['surface-0'] ?? '')
   expect(new Set(pages).size).toBeGreaterThanOrEqual(30)
   const lightness = pages.map(hex => hexToHsl(hex).l)
   expect(Math.max(...lightness) - Math.min(...lightness)).toBeGreaterThanOrEqual(0.08)

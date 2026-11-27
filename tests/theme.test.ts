@@ -128,7 +128,7 @@ test('a sound the build refuses is dropped and the rest still set', async ($, on
   })
   await start($)
   expect(seen).toHaveLength(1)
-  expect(seen[0].args).toMatchObject({ style: { Text: { fontSize: 16 } } })
+  expect(seen[0]?.args).toMatchObject({ style: { Text: { fontSize: 16 } } })
 })
 
 // Review finding 1: a look the app refused must never ride along in another mod's call.

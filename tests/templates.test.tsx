@@ -44,6 +44,6 @@ test('the code-block template feeds its block through the blocks tool', { plugin
   })
   expect(await ui.find({ text: /My block/ })).toBeDefined()
   expect(await ui.find({ text: /^1$/ })).toBeDefined()
-  expect((stored.blocks as { owner: string }[])[0].owner).toBe('my-block')
+  expect((stored.blocks as { owner: string }[])[0]?.owner).toBe('my-block')
   await ui.unmount()
 })

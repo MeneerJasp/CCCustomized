@@ -100,7 +100,12 @@ test('blocks placed in the floating panel draw there, not in the dashboard', asy
 })
 
 const band = (surface: (typeof SURFACES)[number]) =>
-  ({ plugin: 'cccustomized', surface, component: 'AbovePrompt', props: { hasSurvey: false, bodyColumns: 80, view: {} } }) as const
+  ({
+    plugin: 'cccustomized',
+    surface,
+    component: 'AbovePrompt',
+    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 3, bodyColumns: 80, scroll: { offset: 0, bodyRows: 3 }, view: {} },
+  }) as const
 
 test('the band shows band blocks and nothing when there are none', async ($, on) => {
   world(on, { blocks: ALL_KINDS, layout: { v: 1, arrangement: 'col2', order: [], place: { ctx: 'band' }, size: {}, free: {} } })

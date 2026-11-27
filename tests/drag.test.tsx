@@ -6,7 +6,7 @@ import { start, stat, world } from './helpers'
 const block = (id: string, title: string) => ({ ...stat(id), title, owner: 'claude', perProject: false, updatedAt: 0 })
 const BLOCKS = [block('prs', 'Open PRs'), block('todo', 'Todo'), block('notes', 'Notes')]
 
-const pane = (surface: 'terminal' | 'desktop' | 'mobile' | 'vscode') =>
+const pane = <S extends 'terminal' | 'desktop' | 'mobile' | 'vscode'>(surface: S) =>
   ({
     plugin: 'cccustomized',
     surface,

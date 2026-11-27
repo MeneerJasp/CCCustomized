@@ -87,7 +87,7 @@ function listen(surface: ClientSurface<State>): void {
     const { x, y } = event
     if (y >= 0 && y < STRIP_ROWS) {
       const card = Math.max(0, Math.min(3, Math.floor(x / Math.floor(Math.max(20, props.columns) / 4))))
-      surface.post({ kind: 'place', id: drag.id, place: PLACES[card][0] })
+      surface.post({ kind: 'place', id: drag.id, place: PLACES[card]?.[0] ?? 'dashboard' })
     } else if (props.arrangement === 'free') {
       surface.post({ kind: 'move', id: drag.id, x: Math.max(0, x - drag.offX), y: Math.max(0, y - TOP - drag.offY) })
     } else {

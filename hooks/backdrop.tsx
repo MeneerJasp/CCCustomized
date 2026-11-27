@@ -20,7 +20,8 @@ export function registerBackdrop(on: On): void {
       const backdrop = (await read($, lookAtom))?.backdrop
       svg = backdrop && 'scene' in backdrop ? backdrop.svg : undefined
     }
-    if (svg === undefined) return next(e)
+    // Backdrops are drawn by the desktop and phone apps alone; narrowing the surface narrows the element table.
+    if (svg === undefined || (e.surface !== 'desktop' && e.surface !== 'mobile')) return next(e)
     const { Svg } = $.ui.resolve(e)
     return <Svg source={svg} alt={SCENE_ALT[scene] ?? 'A background'} />
   })

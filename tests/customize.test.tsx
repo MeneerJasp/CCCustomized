@@ -56,7 +56,7 @@ test('picking a font sets it on the text, headings and both kinds of message', a
   await ui.select({ key: 'font', value: 'serif' })
   const style = (stored.look as Look).style as Record<string, { fontFamily?: string[]; fontSize?: number }>
   for (const part of ['Text', 'Heading', 'UserMessage', 'AssistantMessage']) expect({ part, font: style[part]?.fontFamily }).toEqual({ part, font: ['serif'] })
-  expect(style.Text.fontSize).toBe(17)
+  expect(style.Text?.fontSize).toBe(17)
   await ui.unmount()
 })
 

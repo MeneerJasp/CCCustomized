@@ -121,7 +121,7 @@ test('layout actions are checked', () => {
 // Review finding 5: Free blocks never cover each other, even when a narrow pane clamps them together.
 test('Free blocks never overlap in a narrow pane', () => {
   const spots = stackFree([clampFree({ x: 0, y: 0, w: 24 }, 30, 500), clampFree({ x: 30, y: 0, w: 24 }, 30, 500)])
-  expect(spots[1].y).toBeGreaterThanOrEqual(spots[0].y + 4)
+  expect(spots[1]?.y).toBeGreaterThanOrEqual((spots[0]?.y ?? 0) + 4)
   const apart = stackFree([{ x: 0, y: 0, w: 10 }, { x: 20, y: 0, w: 10 }])
   expect(apart[1]).toEqual({ x: 20, y: 0, w: 10 })
 })

@@ -12,11 +12,12 @@ const paintOf = (anchors: Record<string, string> | undefined): Paint | undefined
   anchors === undefined
     ? undefined
     : {
-        page: anchors['surface-0'],
-        side: anchors['surface-1'] ?? anchors['surface-0'],
-        panel: anchors['surface-2'] ?? anchors['surface-1'] ?? anchors['surface-0'],
-        text: anchors['text-primary'],
-        soft: anchors['text-secondary'] ?? anchors['text-primary'],
+        // surface-0 and text-primary are the two anchors a mode always has (makeColors requires them).
+        page: anchors['surface-0'] ?? '#000000',
+        side: anchors['surface-1'] ?? anchors['surface-0'] ?? '#000000',
+        panel: anchors['surface-2'] ?? anchors['surface-1'] ?? anchors['surface-0'] ?? '#000000',
+        text: anchors['text-primary'] ?? '#ffffff',
+        soft: anchors['text-secondary'] ?? anchors['text-primary'] ?? '#ffffff',
       }
 
 /** The card picture for a theme, as SVG text. */

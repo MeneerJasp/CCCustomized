@@ -54,8 +54,8 @@ test('both modes come out, with every surface and text colour', () => {
 })
 
 test('the greys lean toward the colour', () => {
-  const warm = hexToHsl(themeFromColor('#e0784a').dark!.anchors!['surface-1'])
-  const cool = hexToHsl(themeFromColor('#2f6fed').dark!.anchors!['surface-1'])
+  const warm = hexToHsl(themeFromColor('#e0784a').dark?.anchors?.['surface-1'] ?? '')
+  const cool = hexToHsl(themeFromColor('#2f6fed').dark?.anchors?.['surface-1'] ?? '')
   expect(Math.abs(warm.h - hexToHsl('#e0784a').h)).toBeLessThan(6)
   expect(Math.abs(cool.h - hexToHsl('#2f6fed').h)).toBeLessThan(6)
 })

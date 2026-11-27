@@ -186,13 +186,12 @@ export async function upsertBlock($: EngineInterface, input: unknown, caller: st
   const checked = validateBlock(input, caller)
   if (!checked.ok) return checked
   const list = loadBlocks(await $.store.get('blocks'))
-  const at = list.findIndex(b => b.id === checked.value.id)
+  const existing = list.find(b => b.id === checked.value.id)
   const block: Block = { ...checked.value, updatedAt: await now($) }
-  if (at >= 0) {
-    const existing = list[at]
+  if (existing !== undefined) {
     if (!canEdit(caller, existing.owner)) return err(`block ${existing.id} belongs to ${existing.owner}`)
     block.owner = existing.owner
-    list[at] = block
+    list[list.indexOf(existing)] = block
   } else {
     if (list.length >= MAX_BLOCKS) return err(`at most ${MAX_BLOCKS} blocks; remove one first`)
     if (!hasFullRights(caller) && list.filter(b => b.owner === caller).length >= MAX_PER_MOD) {
@@ -205,7 +204,7 @@ export async function upsertBlock($: EngineInterface, input: unknown, caller: st
     delete block.data
   }
   await saveBlocks($, list)
-  if (place !== undefined || at < 0) await setPlace($, block.id, place ?? 'dashboard')
+  if (place !== undefined || existing === undefined) await setPlace($, block.id, place ?? 'dashboard')
   return ok(block)
 }
 
@@ -220,9 +219,8 @@ export async function removeBlock($: EngineInterface, id: string, caller: string
 
 export async function setBlockData($: EngineInterface, id: string, data: unknown, caller: string): Promise<Result<Block>> {
   const list = loadBlocks(await $.store.get('blocks'))
-  const at = list.findIndex(b => b.id === id)
-  if (at < 0) return err(`id: no block ${id}`)
-  const block = list[at]
+  const block = list.find(b => b.id === id)
+  if (block === undefined) return err(`id: no block ${id}`)
   if (!canEdit(caller, block.owner)) return err(`block ${id} belongs to ${block.owner}`)
   if (block.source !== 'manual') return err('data: only for source manual')
   const checked = validateData(block.layout, data)
@@ -231,9 +229,10 @@ export async function setBlockData($: EngineInterface, id: string, data: unknown
     await writeProjectData($, id, checked.value)
     return ok(block)
   }
-  list[at] = { ...block, data: checked.value, updatedAt: await now($) }
+  const updated: Block = { ...block, data: checked.value, updatedAt: await now($) }
+  list[list.indexOf(block)] = updated
   await saveBlocks($, list)
-  return ok(list[at])
+  return ok(updated)
 }
 
 /** Session start step: blocks, layout and this project's data into the atoms drawings read. */
