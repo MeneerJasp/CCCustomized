@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, UiPlaceResult } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
 
 import type { Family, Look, MineEntry, StudioTab, ThemeRef } from '../types'
 import { THEMES, themeById } from './library'
@@ -18,12 +18,21 @@ const familyAtom = atom({ plugin: 'cccustomized', key: 'family' } as const, null
 const draftAtom = atom({ plugin: 'cccustomized', key: 'draft' } as const, '')
 const rowsAtom = atom({ plugin: 'cccustomized', key: 'studioRows' } as const, { open: null as string | null, count: 0 })
 
-/** Places a fresh studio row at the end of the conversation, folding any that was open. */
-export async function openStudio($: EngineInterface): Promise<UiPlaceResult> {
+/**
+ * A fresh studio row, open, folding any that was: answers /customize's output text, which names the row.
+ * shortcut: row numbers restart with the session's state, so a resumed transcript's old row of the same
+ * number opens too; give the text a per-session stamp if that shows up.
+ */
+export async function openStudio($: EngineInterface): Promise<string> {
   const rows = await read($, rowsAtom)
-  const id = `studio-${rows.count + 1}`
-  await update($, rowsAtom, () => ({ open: id, count: rows.count + 1 }))
-  return $.ui.place({ id })
+  await update($, rowsAtom, () => ({ open: `studio-${rows.count + 1}`, count: rows.count + 1 }))
+  return `Theme studio ${rows.count + 1}`
+}
+
+/** The studio row an output text names (`Theme studio 3` is `studio-3`), or null for any other text. */
+export const studioRowId = (text: string): string | null => {
+  const n = /^Theme studio (\d+)$/.exec(text)?.[1]
+  return n === undefined ? null : `studio-${n}`
 }
 
 export const MAX_UNDO = 20

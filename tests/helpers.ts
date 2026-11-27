@@ -11,8 +11,8 @@ export const world = (
   opts: {
     root?: () => string | null
     rows?: (e: { after?: string; last?: number }) => unknown[]
-    /** Makes the fake app refuse to place a row: return why, or undefined to place it. */
-    refusePlace?: (id: string) => string | undefined
+    /** What the person has typed in the message box; empty when left out. */
+    draft?: string
     /** Makes the fake app refuse a theme: return the refusal's message, or undefined to accept. */
     refuse?: (args: Record<string, unknown>) => string | undefined
   } = {},
@@ -66,13 +66,12 @@ export const world = (
     closed.push((e as { id: string }).id)
     return { value: undefined } as never
   })
+  // As the desktop app does: it draws no placed rows. `placed` records every ask.
   on('ui.place', (_, e) => {
-    const id = (e as { id: string }).id
-    const refusal = opts.refusePlace?.(id)
-    if (refusal !== undefined) return { value: { isPlaced: false, reason: refusal } } as never
-    placed.push(id)
-    return { value: { isPlaced: true, requestId: `row-${id}` } } as never
+    placed.push((e as { id: string }).id)
+    return { value: { isPlaced: false, reason: 'no attached surface draws placed rows yet' } } as never
   })
+  on('prompt.read', () => ({ value: { text: opts.draft ?? '', cursor: (opts.draft ?? '').length } }) as never)
   on('ui.status', (_, e) => {
     status.push((e as { text?: string }).text)
     return { value: undefined } as never
@@ -125,14 +124,14 @@ export const stat = (id: string, extra: Record<string, unknown> = {}) => ({
 
 type Surface = 'terminal' | 'desktop' | 'vscode' | 'mobile'
 
-/** A row of ours placed in the conversation, as a surface asks to draw it. */
-export const placedRow = <S extends Surface>(id: string, surface: S, columns = 100) =>
+/** /customize's output row in the conversation (studio-<n> is the nth run), as a surface asks to draw it. */
+export const studioRow = <S extends Surface>(id: string, surface: S, columns = 100, command = 'customize') =>
   ({
     plugin: 'cccustomized',
     surface,
-    component: 'Placed',
+    component: 'CommandOutput',
     requestId: `row-${id}`,
-    props: { id, plugin: 'cccustomized' },
+    props: { command, args: '', text: `Theme studio ${id.replace('studio-', '')}`, isErrored: false },
     viewport: { columns, rows: 60 },
   }) as const
 
@@ -140,7 +139,7 @@ export const customize = ($: { command: { run: (e: never) => Promise<unknown> } 
   $.command.run({ command: 'customize', args: '', origin: { kind: 'person' }, presentation: { isFullscreen: true, columns: 120 } } as never)
 
 /**
- * Opens the studio the way a person does (/customize places it in the conversation) and mounts its row.
+ * Opens the studio the way a person does (/customize, drawn in its output row) and mounts that row.
  * `full` also opens Show all, From a colour and More, so every key is on screen.
  */
 export async function openStudio<S extends Surface = 'desktop'>(
@@ -148,7 +147,7 @@ export async function openStudio<S extends Surface = 'desktop'>(
   opts: { surface?: S; columns?: number; full?: boolean; id?: string } = {},
 ) {
   await customize($)
-  const ui = (await $.ui.mount(placedRow(opts.id ?? 'studio-1', (opts.surface ?? 'desktop') as S, opts.columns ?? 100) as never)) as {
+  const ui = (await $.ui.mount(studioRow(opts.id ?? 'studio-1', (opts.surface ?? 'desktop') as S, opts.columns ?? 100) as never)) as {
     press: (t: { key: string }) => Promise<unknown>
     input: (t: { key: string; text: string; kind?: 'change' | 'submit' }) => Promise<unknown>
     select: (t: { key: string; value: string }) => Promise<unknown>

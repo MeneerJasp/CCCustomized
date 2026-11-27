@@ -21,15 +21,16 @@ import {
   setFamily,
   setQuery,
   setTab,
+  studioRowId,
   surprise,
   toggleFavourite,
   undoLook,
 } from './studio-state'
 import { controlledBy } from './theme'
 
-// The Theme studio (/customize): a gallery of cards, each a picture of the app in that theme, placed in the
-// conversation itself (not a side panel). Pressing a card applies it to the whole app at once; Undo steps back;
-// Done folds the row to one line.
+// The Theme studio (/customize): a gallery of cards, each a picture of the app in that theme, drawn in the
+// conversation itself (/customize's own output row, not a side panel). Pressing a card applies it to the
+// whole app at once; Undo steps back; Done folds the row to one line.
 
 const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as Look | null, { shape: 'look-1' })
 const othersAtom = atom({ plugin: 'cccustomized', key: 'others' } as const, null as Others)
@@ -176,16 +177,15 @@ export async function startStudio($: EngineInterface): Promise<void> {
 }
 
 export function registerStudio(on: On): void {
-  on('command.run', { command: 'customize' }, async $ => {
-    const placed = await openStudio($)
-    // No text: the studio is its own block in the conversation, not a line under every plugin's name.
-    // Never silent, though: if the app will not place it, say why.
-    return placed.isPlaced ? {} : { text: `Themes could not be shown here: ${placed.reason}` }
-  }).catch(() => ({ text: 'cccustomized: the studio could not open.' }))
+  // The studio draws in this command's own output row: the desktop app draws no placed rows ($.ui.place).
+  // The text names the row and is for the person alone; the model never reads it.
+  on('command.run', { command: 'customize' }, async $ => ({ text: await openStudio($), isTextDisplayOnly: true as const })).catch(
+    () => ({ text: 'cccustomized: the studio could not open.' }),
+  )
 
-  on('ui.render', { component: 'Placed' }, async ($, e, next) => {
-    if (e.props.plugin !== 'cccustomized' || !e.props.id.startsWith('studio-')) return next(e)
-    const id = e.props.id
+  on('ui.render', { component: 'CommandOutput', props: { command: 'customize' } }, async ($, e, next) => {
+    const id = studioRowId(e.props.text)
+    if (id === null || e.props.isErrored) return next(e)
     const el = $.ui.resolve(e) as El
     const { Box, Text, Button, Input } = el
     const rows = await read($, rowsAtom)
@@ -370,7 +370,7 @@ export function registerStudio(on: On): void {
     )
   }).catch(($, e, next) => {
     // If the studio cannot be drawn, show why rather than an empty row.
-    if (e.props.plugin !== 'cccustomized' || !e.props.id.startsWith('studio-')) return next(e)
+    if (studioRowId(e.props.text) === null) return next(e)
     const { Box, Text } = $.ui.resolve(e) as El
     const reason = next.error instanceof Error ? next.error.message : String(next.error)
     return (

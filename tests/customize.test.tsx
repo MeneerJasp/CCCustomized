@@ -12,11 +12,11 @@ const other: Register = on => {
 }
 const WITH_OTHER = { plugins: [{ name: 'other-mod', register: other }] }
 
-test('/customize places the studio', async ($, on) => {
-  const { placed } = world(on)
+test('/customize answers with the studio row', async ($, on) => {
+  world(on)
   await start($)
-  await $.command.run({ command: 'customize', args: '', origin: { kind: 'person' }, presentation: { isFullscreen: true, columns: 120 } } as never)
-  expect(placed).toEqual(['studio-1'])
+  const ran = await $.command.run({ command: 'customize', args: '', origin: { kind: 'person' }, presentation: { isFullscreen: true, columns: 120 } } as never)
+  expect(ran).toMatchObject({ text: 'Theme studio 1' })
 })
 
 test('on first run the panel draws with nothing stored', async ($, on) => {

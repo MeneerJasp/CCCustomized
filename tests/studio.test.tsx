@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { readStudio } from '../hooks/studio-state'
 import type { Look, MineEntry } from '../types'
-import { customize, openStudio, placedRow, start, world } from './helpers'
+import { customize, openStudio, start, studioRow, world } from './helpers'
 
 const presetOf = (stored: Record<string, unknown>) => (stored.look as Look | undefined)?.preset
 
@@ -131,12 +131,17 @@ test('stale favourites, recent and Mine entries are skipped', async () => {
   })
 })
 
-test('/customize places the studio in the conversation, not in a side panel', async ($, on) => {
+// The desktop app draws no placed rows ($.ui.place answers "no attached surface draws placed rows yet"),
+// so the studio is drawn in /customize's own output row, which every surface draws.
+test('/customize draws the studio in its own output row, not a placed row or a side panel', async ($, on) => {
   const { placed, opened } = world(on)
   await start($)
-  await customize($)
-  expect(placed).toEqual(['studio-1'])
+  expect(await customize($)).toEqual({ text: 'Theme studio 1', isTextDisplayOnly: true })
+  expect(placed).toEqual([])
   expect(opened).not.toContain('cccustomized-customize')
+  const ui = await $.ui.mount(studioRow('studio-1', 'desktop'))
+  expect(await ui.find({ key: 'undo' })).toBeDefined()
+  await ui.unmount()
 })
 
 // ── The gallery (Task 7) ─────────────────────────────────────────────────────────────────────────
@@ -260,14 +265,15 @@ test('filterThemes is pure: query, tab and family together', () => {
 
 // ── In the conversation (Task 10) ────────────────────────────────────────────────────────────────
 
-test("another plugin's placed row is left to it", async ($, on) => {
+test("another command's output row is left to it", async ($, on) => {
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>theirs</Text>
   })
   world(on)
   await start($)
-  const ui = await $.ui.mount({ ...placedRow('studio-1', 'desktop'), props: { id: 'studio-1', plugin: 'other-mod' } })
+  await customize($)
+  const ui = await $.ui.mount(studioRow('studio-1', 'desktop', 100, 'cost'))
   expect(await ui.find({ key: 'undo' })).toBeUndefined()
   expect(await ui.find({ text: /theirs/ })).toBeDefined()
   await ui.unmount()
@@ -285,17 +291,16 @@ test('Done folds the studio to one line, and Open themes unfolds it', async ($, 
   await ui.unmount()
 })
 
-test('a second /customize folds the first and places a new one at the end', async ($, on) => {
-  const { placed } = world(on)
+test('a second /customize folds the first and draws a new one at the end', async ($, on) => {
+  world(on)
   await start($)
   await customize($)
-  await customize($)
-  expect(placed).toEqual(['studio-1', 'studio-2'])
-  const first = await $.ui.mount(placedRow('studio-1', 'desktop'))
+  expect(await customize($)).toMatchObject({ text: 'Theme studio 2' })
+  const first = await $.ui.mount(studioRow('studio-1', 'desktop'))
   expect(await first.find({ key: 'undo' })).toBeUndefined()
   expect(await first.find({ key: 'reopen:studio-1' })).toBeDefined()
   await first.unmount()
-  const second = await $.ui.mount(placedRow('studio-2', 'desktop'))
+  const second = await $.ui.mount(studioRow('studio-2', 'desktop'))
   expect(await second.find({ key: 'undo' })).toBeDefined()
   await second.unmount()
 })
@@ -423,13 +428,6 @@ test('a card too narrow for its family leaves the family out rather than clippin
 
 import { checkSceneSvg } from '../hooks/scenes'
 
-test('/customize prints no text line, so the studio stands as its own block', async ($, on) => {
-  world(on)
-  await start($)
-  const ran = (await customize($)) as { text?: string }
-  expect(ran.text).toBeUndefined()
-})
-
 test('the banner is painted in the applied theme and names it', async ($, on) => {
   world(on, { look: { v: 1, preset: 'fjord' } })
   await start($)
@@ -479,12 +477,4 @@ test('the whole studio sits in one frame in the accent colour', async ($, on) =>
   const ui = await openStudio($)
   expect((await ui.find({ key: 'studio-frame' }))?.props).toMatchObject({ borderColor: themeColors(themeById('ember')!).roles?.accent })
   await ui.unmount()
-})
-
-// Never silent: if the app will not place the studio, /customize says why.
-test('when the app cannot place the studio, /customize says why', async ($, on) => {
-  world(on, {}, { refusePlace: () => 'no surface is attached' })
-  await start($)
-  const ran = (await customize($)) as { text?: string }
-  expect(ran.text).toContain('no surface is attached')
 })

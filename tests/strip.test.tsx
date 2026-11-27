@@ -53,13 +53,38 @@ test('the chips fit the width, and the arrows page through the rest', async ($, 
   await ui.unmount()
 })
 
-// Scrolling the conversation to the row is the app's own work, which the kit cannot stand in for: checked live.
-test('All themes places the studio in the conversation', async ($, on) => {
-  const { placed } = world(on)
+// A mod's own $.command.run skips its own command hook, so the strip cannot open the studio itself:
+// it hands the person /customize in the message box, and never over a draft they typed.
+test('All themes puts /customize in an empty message box', async ($, on) => {
+  const filled: string[] = []
+  on('prompt.fill', (_, e) => {
+    filled.push((e as { text: string }).text)
+    return { isFilled: true } as never
+  })
+  world(on)
   await start($)
   const ui = await $.ui.mount(band())
   await ui.press({ key: 'strip-all' })
-  expect(placed).toEqual(['studio-1'])
+  expect(filled).toEqual(['/customize'])
+  await ui.unmount()
+})
+
+test('All themes never writes over a draft: it says to type /customize', async ($, on) => {
+  const filled: string[] = []
+  const toasts: string[] = []
+  on('prompt.fill', (_, e) => {
+    filled.push((e as { text: string }).text)
+    return { isFilled: true } as never
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(String((e as { text?: string }).text))
+    return { value: undefined } as never
+  })
+  world(on, {}, { draft: 'half a message' })
+  await start($)
+  const ui = await $.ui.mount(band())
+  await ui.press({ key: 'strip-all' })
+  expect({ filled, toasts }).toEqual({ filled: [], toasts: ['Type /customize to see every theme'] })
   await ui.unmount()
 })
 
