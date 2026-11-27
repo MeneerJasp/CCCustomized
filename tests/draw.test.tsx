@@ -122,10 +122,13 @@ test('the status line shows status blocks', async ($, on) => {
   expect(status.at(-1)).toBe('Open PRs 3 · Context 42%')
 })
 
-test('/dashboard opens the pane, and again closes it', async ($, on) => {
-  const { opened, closed } = world(on, { blocks: ALL_KINDS })
+// Claude Code ships a /dashboard of its own and refuses a mod's (seen in validate), so the dashboard is /blocks.
+test('/blocks opens the dashboard pane, and again closes it; no /dashboard is registered', async ($, on) => {
+  const { opened, closed, commands } = world(on, { blocks: ALL_KINDS })
   await start($)
-  const run = () => $.command.run({ command: 'dashboard', args: '', origin: { kind: 'person' }, presentation: { isFullscreen: true, columns: 120 } } as never)
+  expect(commands).toContain('blocks')
+  expect(commands).not.toContain('dashboard')
+  const run = () => $.command.run({ command: 'blocks', args: '', origin: { kind: 'person' }, presentation: { isFullscreen: true, columns: 120 } } as never)
   await run()
   expect(opened).toContain('cccustomized-dashboard')
   await run()

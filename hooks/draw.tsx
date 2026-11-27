@@ -108,9 +108,9 @@ async function readView($: EngineInterface): Promise<View> {
 
 const EMPTY_HINT = 'No blocks yet. Ask Claude to add one, for example "add a block with my context usage".'
 
-/** Session start step: the /dashboard command, and the panes the person left open. */
+/** Session start step: the /blocks command (Claude Code ships a /dashboard of its own), and the panes left open. */
 export async function startDraw($: EngineInterface): Promise<void> {
-  await $.command.register({ name: 'dashboard', description: 'Show or hide the CCCustomized dashboard' })
+  await $.command.register({ name: 'blocks', description: 'Show or hide the CCCustomized blocks dashboard' })
   if ((await $.store.get('dashboardOpen')) === true) await $.ui.open({ id: DASHBOARD, title: 'Dashboard' })
   if (placed(await readView($), 'float').length > 0) await $.ui.open({ id: FLOAT, title: 'Blocks', placement: 'widget' })
 }
@@ -170,18 +170,18 @@ export function registerDraw(on: On): void {
     )
   })
 
-  on('command.run', { command: 'dashboard' }, async $ => {
+  on('command.run', { command: 'blocks' }, async $ => {
     if ((await $.store.get('dashboardOpen')) === true) {
       await $.ui.close({ id: DASHBOARD })
       await $.store.set('dashboardOpen', false)
-      return { text: 'Dashboard hidden. /dashboard shows it again.' }
+      return { text: 'Dashboard hidden. /blocks shows it again.' }
     }
     await $.ui.open({ id: DASHBOARD, title: 'Dashboard' })
     await $.store.set('dashboardOpen', true)
     return { text: 'Dashboard shown. Ask Claude to add blocks.' }
   }).catch(() => ({ text: 'cccustomized: the dashboard could not be toggled.' }))
 
-  // The person closed it themselves: /dashboard should open it next time, not "close" it again.
+  // The person closed it themselves: /blocks should open it next time, not "close" it again.
   on('ui.close', async ($, e, next) => {
     const closed = await next(e)
     if ((e as { id?: string }).id === DASHBOARD) await $.store.set('dashboardOpen', false)

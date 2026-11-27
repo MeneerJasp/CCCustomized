@@ -37,7 +37,7 @@ There is nothing else to set up. The first time Claude uses one of the plugin's 
   - **Done** folds the studio to one line, and **Open themes** opens it again. A new `/customize` folds the old one and opens a fresh one at the end of the conversation.
   - On the terminal, VS Code and the phone app, cards show colour blocks instead of pictures, and you press a theme's name to apply it.
 - **The theme strip**, above the message box: your current theme (✓), then favourites, recent themes and the rest, as many as fit. **‹ ›** page through them and a chip applies its theme (Undo works for it too). **All themes** puts `/customize` in the message box: press Enter to open the studio. **✕** hides the strip, and **More → Theme strip** in the studio brings it back.
-- **`/dashboard`** shows or hides the dashboard.
+- **`/blocks`** shows or hides the blocks dashboard. (Claude Code has a `/dashboard` of its own.)
 - **Edit layout** (on the dashboard) shows every place and what's in it. Select a block, then press a place, or drag it (desktop and terminal). Arrangements are 1, 2 or 3 columns, List, or Free. Each block can be small, medium or wide, kept per project, or removed.
 
 ### Blocks

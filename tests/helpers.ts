@@ -25,6 +25,7 @@ export const world = (
   const closed: string[] = []
   const status: (string | undefined)[] = []
   const placed: string[] = []
+  const commands: string[] = []
   on('store.get', (_, e) => ({ value: stored[(e as { key: string }).key] }) as never)
   on('store.set', (_, e) => {
     const { key, value } = e as unknown as { key: string; value: unknown }
@@ -57,7 +58,10 @@ export const world = (
     registered.push(e as never)
     return { value: { tool: `mcp__cccustomized__${(e as { name: string }).name}` } } as never
   })
-  on('command.register', (_, e) => ({ value: { command: (e as { name: string }).name } }) as never)
+  on('command.register', (_, e) => {
+    commands.push((e as { name: string }).name)
+    return { value: { command: (e as { name: string }).name } } as never
+  })
   on('ui.open', (_, e) => {
     opened.push((e as { id: string }).id)
     return { value: { isPlaced: true } } as never
@@ -90,7 +94,7 @@ export const world = (
     seen.push({ op: 'clear', by: next.origin.plugin })
     return { value: { isDrawn: false, reason: 'cleared' } }
   })
-  return { seen, registered, logs, stored, opened, closed, status, placed }
+  return { seen, registered, logs, stored, opened, closed, status, placed, commands }
 }
 
 type Engine$ = { session: { start: (e: never) => Promise<unknown> }; tool: { call: (e: never) => Promise<unknown> } }
