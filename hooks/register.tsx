@@ -2,10 +2,17 @@
 import type { Register } from 'claude-code'
 
 import { registerBackdrop } from './backdrop'
-import { registerState } from './state'
+import { loadState } from './state'
+import { registerTheme, startTheme } from './theme'
 
-// Order matters: state loads first (outermost session.start), so every later hook reads loaded atoms.
 export const register: Register = on => {
-  registerState(on)
+  // The engine allows one session.start hook per plugin: it runs every module's start step in order.
+  on('session.start', async ($, e, next) => {
+    await loadState($)
+    const done = await next(e)
+    await startTheme($)
+    return done
+  })
+  registerTheme(on)
   registerBackdrop(on)
 }
