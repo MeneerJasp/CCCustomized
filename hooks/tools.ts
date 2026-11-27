@@ -3,6 +3,7 @@ import type { EngineInterface, On } from 'claude-code'
 
 import type { Others, Place } from '../types'
 import { hasFullRights, loadBlocks, MAX_BLOCKS, MAX_PER_MOD, removeBlock, setBlockData, upsertBlock } from './blocks'
+import { EXAMPLE_BLOCKS, EXAMPLE_LOOKS } from './examples'
 import { PLACES, validateLayout } from './layout'
 import { loadLook, mergeLook, validateLook } from './look'
 import { PRESETS } from './presets'
@@ -27,7 +28,7 @@ const SCENE_NAMES = [...Object.keys(SCENES), 'ccc-custom']
 const LOOK_DESCRIPTION = `Change how the Claude app looks: colours, background, conversation fonts and message boxes. Everything is checked before it is applied; a refused value names its field and the allowed range, and the current look stays.
 
 Actions:
-- {"action":"get"}: the stored look, preset and scene names, which attributes another visual mod controls, and whether a change is pending.
+- {"action":"get"}: the stored look, preset and scene names, example looks, which attributes another visual mod controls, and whether a change is pending.
 - {"action":"set","look":{...},"merge":true}: merge into the stored look (merge:false replaces it) and apply.
 - {"action":"reset"}: remove this look (another mod's look stays).
 - {"action":"apply_now"}: apply a pending look now, replacing another mod's animated background.
@@ -57,7 +58,7 @@ const LOOK_SCHEMA = {
 const BLOCKS_DESCRIPTION = `Add, change and remove dashboard blocks. A block is data, not code: a title, a layout and where its content comes from. Content is checked before it is shown.
 
 Actions:
-- {"action":"get"}: the blocks and where each is placed.
+- {"action":"get"}: the blocks, where each is placed, and example blocks.
 - {"action":"upsert","block":{...},"place":"dashboard"}: add or replace a block; place is dashboard (sidebar), float (a second panel; floating where the app supports it), band (one row above the message box) or status (the status line).
 - {"action":"set_data","id":"...","data":{...}}: update a manual block's content (cheap; use this for refreshes).
 - {"action":"remove","id":"..."}
@@ -105,6 +106,7 @@ export function registerTools(on: On): void {
           scenes: SCENE_NAMES,
           controlledBy: controlledBy(await read($, othersAtom)),
           pending: await read($, pendingAtom),
+          examples: EXAMPLE_LOOKS,
         })
       case 'set': {
         const given = validateLook(input.look)
@@ -145,6 +147,7 @@ export function registerTools(on: On): void {
         return answer({
           blocks: visible.map(b => ({ ...b, place: layout.place[b.id] })),
           limits: { blocks: MAX_BLOCKS, perCodeBlock: MAX_PER_MOD },
+          examples: EXAMPLE_BLOCKS,
         })
       }
       case 'upsert': {

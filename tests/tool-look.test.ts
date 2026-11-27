@@ -113,12 +113,13 @@ test('a mod caller cannot use the look tool', WITH_OTHER, async ($, on) => {
   expect(logs.join('\n')).toContain('"isError":true')
 })
 
-test('the look tool description stays under 4096 characters', async ($, on) => {
+test('both tool descriptions stay under 4096 characters, all the model reads', async ($, on) => {
   const { registered } = engine(on)
   await start($)
-  const tool = registered.find(t => t.name === 'look')
-  expect(tool).toBeDefined()
-  expect(tool!.description.length).toBeLessThan(4096)
+  for (const name of ['look', 'blocks']) {
+    const tool = registered.find(t => t.name === name)
+    expect({ name, short: (tool?.description.length ?? 99999) < 4096 }).toEqual({ name, short: true })
+  }
 })
 
 test('under their scene, set is saved as pending and nothing is sent', WITH_OTHER, async ($, on) => {
