@@ -1,10 +1,13 @@
-import { exp, floor, fract, length, normalize, picture, pointers, scene, shader, sin, size, smoothstep, time, vec2, vec3, vec4 } from 'claude-code/shader'
+import { exp, floor, fract, length, normalize, picture, pointers, scene, shader, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
 
 // Rippling tide. Slow bands of light drift across the water and it sways; every few seconds a drop falls somewhere
 // and sends out one ring, so it stays alive while the pointer is still. The pointer pushes a wake and a press sends
 // a ring (seen live: the pointer arrives, over the app too, but not while the app shows a question box under a
 // reply). The app frosts its panels over the backdrop, so every part is sized to show through that. One ring at a
-// time and slow light bands, so nothing flashes. Light and dark follow the tide drawing under it.
+// time and slow light bands, so nothing flashes. Light and dark follow the tide drawing under it. Quality: Medium
+// leaves out the light bands, High has them, Ultra high adds a second, finer set.
+
+const v = values({ q: [0, 4] })
 
 const random = (n: number): number => fract(sin(n * 91.73) * 43758.5453)
 
@@ -26,7 +29,8 @@ export default shader({
       const at = p.point
       let push = vec2(sin(at.y / 140 + time * 0.5) * 6, sin(at.x / 180 + time * 0.4) * 5)
       // Caustics: two slow crossing waves of light.
-      let shine = 0.05 * sin(at.x / 210 + at.y / 330 + time * 0.35) * sin(at.y / 170 - at.x / 400 - time * 0.27)
+      let shine = 0.05 * step(2.5, v.q) * sin(at.x / 210 + at.y / 330 + time * 0.35) * sin(at.y / 170 - at.x / 400 - time * 0.27)
+      if (v.q > 3.5) shine = shine + 0.03 * sin(at.x / 90 - at.y / 140 + time * 0.5) * sin(at.y / 75 + at.x / 160 - time * 0.42)
       // A drop: one ring every BEAT seconds, somewhere new each time.
       const n = floor(time / BEAT)
       const drop = ring(at, vec2(vec2(random(n), random(n + 7.3)) * size), time - n * BEAT, 260, 2)

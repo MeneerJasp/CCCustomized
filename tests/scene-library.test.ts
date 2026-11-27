@@ -73,6 +73,9 @@ test('a look with any library background validates', () => {
   for (const b of BACKGROUNDS) expect({ id: b.id, ok: validateLook({ v: 1, backdrop: b.backdrop }).ok }).toEqual({ id: b.id, ok: true })
 })
 
-test('the Live group holds the backgrounds that play on the graphics card', () => {
-  expect(BACKGROUNDS.filter(b => b.group === 'live').map(b => b.id)).toEqual(['live-tide', 'live-light', 'live-aurora'])
+test('the Live group holds the backgrounds that play on the graphics card, the first three first', () => {
+  const live = BACKGROUNDS.filter(b => b.group === 'live')
+  expect(live.slice(0, 3).map(b => b.id)).toEqual(['live-tide', 'live-light', 'live-aurora'])
+  expect(live.length).toBeGreaterThanOrEqual(13)
+  for (const b of live) expect({ id: b.id, shader: typeof b.shader === 'string' && /^[a-z]+$/.test(b.shader) }).toEqual({ id: b.id, shader: true })
 })

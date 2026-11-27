@@ -1,7 +1,9 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { validateLook } from '../hooks/look'
+import { BACKGROUNDS } from '../hooks/scene-library'
 import { checkSceneSvg, SCENES } from '../hooks/scenes'
+import { start, world } from './helpers'
 
 const CUSTOM = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" fill="#123456"/></svg>'
 
@@ -85,16 +87,17 @@ test('ccc-custom draws the stored look\'s svg', async ($, on) => {
   await ui.unmount()
 })
 
-const LIVE: [string, string][] = [
-  ['ccc-live-tide', 'hooks/shaders/tide.ts'],
-  ['ccc-live-light', 'hooks/shaders/light.ts'],
-  ['ccc-live-aurora', 'hooks/shaders/aurora.ts'],
-]
+const LIVE: [string, string][] = BACKGROUNDS.filter(b => b.group === 'live').map(b => [(b.backdrop as { scene: string }).scene, `hooks/shaders/${b.shader}.ts`])
 
-test('a live background plays its shader on the desktop, over a finished picture', async $ => {
+test('there are at least 13 live backgrounds, each with a shader of its own', () => {
+  expect(LIVE.length).toBeGreaterThanOrEqual(13)
+  expect(new Set(LIVE.map(([, file]) => file)).size).toBe(LIVE.length)
+})
+
+test('a live background plays its shader on the desktop over a finished picture, at High by default', async $ => {
   for (const [scene, file] of LIVE) {
     const ui = await $.ui.mount(backdrop(scene, 'cccustomized'))
-    expect({ scene, shader: (await ui.find({ type: 'Shader' }))?.props.module }).toEqual({ scene, shader: file })
+    expect({ scene, shader: (await ui.find({ type: 'Shader' }))?.props }).toMatchObject({ scene, shader: { module: file, values: { q: 3 } } })
     expect((await ui.find({ type: 'Svg' }))?.props.source).toBe(SCENES[scene])
     await ui.unmount()
   }
@@ -105,6 +108,37 @@ test('the phone app gets the live background as its picture alone', async $ => {
     const ui = await $.ui.mount({ ...backdrop(scene, 'cccustomized'), surface: 'mobile' })
     expect(await ui.find({ type: 'Shader' })).toBeUndefined()
     expect((await ui.find({ type: 'Svg' }))?.props.source).toBe(SCENES[scene])
+    await ui.unmount()
+  }
+})
+
+test('quality: Ultra low is a still picture, Low the moving drawing alone, Medium to Ultra high the shader', async ($, on) => {
+  const levels = { 'live-tide': 0, 'live-light': 1, 'live-aurora': 2, 'live-embers': 4 }
+  world(on, { bgQuality: levels })
+  await start($)
+  const draw = async (scene: string) => {
+    const ui = await $.ui.mount(backdrop(scene, 'cccustomized'))
+    const found = { shader: (await ui.find({ type: 'Shader' }))?.props, svg: String((await ui.find({ type: 'Svg' }))?.props.source) }
+    await ui.unmount()
+    return found
+  }
+  const still = await draw('ccc-live-tide')
+  expect(still.shader).toBeUndefined()
+  expect(still.svg).toContain('animation:none')
+  expect(checkSceneSvg(still.svg)).toBeNull()
+  const low = await draw('ccc-live-light')
+  expect(low.shader).toBeUndefined()
+  expect(low.svg).toBe(SCENES['ccc-live-light'])
+  expect((await draw('ccc-live-aurora')).shader).toMatchObject({ values: { q: 2 } })
+  expect((await draw('ccc-live-embers')).shader).toMatchObject({ values: { q: 4 } })
+})
+
+test('a broken quality in the store is ignored: High', async ($, on) => {
+  world(on, { bgQuality: { 'live-tide': 9, 'live-light': 'x', junk: 1 } })
+  await start($)
+  for (const scene of ['ccc-live-tide', 'ccc-live-light']) {
+    const ui = await $.ui.mount(backdrop(scene, 'cccustomized'))
+    expect((await ui.find({ type: 'Shader' }))?.props).toMatchObject({ values: { q: 3 } })
     await ui.unmount()
   }
 })

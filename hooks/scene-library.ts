@@ -7,7 +7,8 @@ import { type Kit, sceneKit, twice } from './scene-kit'
 // flashing, a light version, finished when held still, seamless loops, names prefixed with the scene's id, and
 // subjects kept off the centre and the foot, where the words and the message box sit.
 
-export type BgEntry = { id: string; name: string; group: BgGroup; alt: string; backdrop: LookBackdrop; svg: string }
+/** `shader`: a Live background's file in hooks/shaders (without .ts), which the Backdrop hook names. */
+export type BgEntry = { id: string; name: string; group: BgGroup; alt: string; backdrop: LookBackdrop; svg: string; shader?: string }
 
 export const BG_GROUPS: [BgGroup, string][] = [
   ['live', 'Live'],
@@ -132,9 +133,9 @@ function rain(): string {
   return k.svg(rules, s.defs, s.body + layer(46, [16, 26], 1.2, 0.3, 1) + layer(30, [26, 40], 1.6, 0.42, 2) + layer(16, [40, 62], 2.2, 0.55, 3))
 }
 
-function snow(): string {
+function snow(id = 'snow'): string {
   const k = sceneKit(
-    'snow',
+    id,
     {
       dark: { sky0: '#0c1525', sky1: '#1b2a40', flake: '#eef4ff', moon: '#dfe8ff' },
       light: { sky0: '#e3ecf6', sky1: '#f5f8fc', flake: '#7d97b8', moon: '#ffffff' },
@@ -160,9 +161,9 @@ function snow(): string {
   return k.svg(rules, s.defs + glow(k, 'moon', 'moon', 0.35), body)
 }
 
-function fireflies(): string {
+function fireflies(id = 'fireflies'): string {
   const k = sceneKit(
-    'fireflies',
+    id,
     {
       dark: { sky0: '#06110b', sky1: '#0f2117', glow: '#f6e27a', grass: '#123a22' },
       light: { sky0: '#e8f2e3', sky1: '#f4f9f0', glow: '#c98a00', grass: '#9fc191' },
@@ -349,8 +350,9 @@ const twinkling = (k: Kit, perGroup: number, area: [number, number, number, numb
 }
 const twinkleRules = (k: Kit) => k.fade('twinkle', 0.3, 1) + k.play('tw-1', 'twinkle', 13, ALT) + k.play('tw-2', 'twinkle', 19, ALT) + k.play('tw-3', 'twinkle', 27, ALT)
 
-function stars(): string {
-  const k = sceneKit('stars', NIGHT, 31)
+/** `more` adds to the drawing, in this scene's colours (hyperspace's streaks). */
+function stars(id = 'stars', more: (k: Kit) => string = () => ''): string {
+  const k = sceneKit(id, NIGHT, 31)
   const s = sky(k)
   let bright = ''
   for (let i = 0; i < 6; i++) {
@@ -364,7 +366,7 @@ function stars(): string {
     `.${k.n('field')}{transform-origin:800px 500px}` +
     k.play('field', 'turn', 260, ALT) +
     `@media (prefers-color-scheme: light){.${k.n('field')}{opacity:0.85}}`
-  return k.svg(rules, s.defs + glow(k, 'halo', 'star', 0.5), s.body + `<g ${k.c('field')}>${twinkling(k, 75, [-350, -250, 1950, 1250])}${bright}</g>`)
+  return k.svg(rules, s.defs + glow(k, 'halo', 'star', 0.5), s.body + `<g ${k.c('field')}>${twinkling(k, 75, [-350, -250, 1950, 1250])}${bright}</g>` + more(k))
 }
 
 function nebula(): string {
@@ -449,8 +451,8 @@ function meteors(): string {
 
 // ── Cozy ────────────────────────────────────────────────────────────────────────────────────────────
 
-function drift(): string {
-  const k = sceneKit('drift', { dark: { sky0: '#1a1424', sky1: '#241a2e', glow: '#ffb38a' }, light: { sky0: '#f6ece6', sky1: '#fbf5f1', glow: '#f08a5d' } }, 41)
+function drift(id = 'drift'): string {
+  const k = sceneKit(id, { dark: { sky0: '#1a1424', sky1: '#241a2e', glow: '#ffb38a' }, light: { sky0: '#f6ece6', sky1: '#fbf5f1', glow: '#f08a5d' } }, 41)
   const s = sky(k)
   const dot = (x: number, y: number, r: number) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${k.url('light')}"/>`
   const rules =
@@ -525,9 +527,10 @@ function bokeh(): string {
   return k.svg(rules, defs, s.body + layer(14, [20, 40], 1) + layer(10, [40, 70], 2) + layer(6, [70, 110], 3))
 }
 
-function rainyWindow(): string {
+/** `drops`: the drawn raindrops; rain on glass leaves them to its shader. */
+function rainyWindow(id = 'window', drops = true): string {
   const k = sceneKit(
-    'window',
+    id,
     {
       dark: { sky0: '#0d1220', sky1: '#1a2134', l1: '#f2b35b', l2: '#e86a7a', l3: '#5fb3e8', drop: '#d6e6ff' },
       light: { sky0: '#c6d0dc', sky1: '#e3e8ee', l1: '#efad5a', l2: '#e27b88', l3: '#73b2dc', drop: '#ffffff' },
@@ -553,21 +556,19 @@ function rainyWindow(): string {
   }
   const rules = k.move('fall', 'translateY(0px)', 'translateY(1000px)') + k.play('fall-1', 'fall', 70) + k.play('fall-2', 'fall', 46)
   const defs = s.defs + ['l1', 'l2', 'l3'].map(c => glow(k, c, c, 0.5)).join('')
-  return k.svg(rules, defs, s.body + lights + `<g ${k.f('drop')} opacity="0.3">${still}</g>` + sliding(12, 1) + sliding(8, 2))
+  return k.svg(rules, defs, s.body + lights + (drops ? `<g ${k.f('drop')} opacity="0.3">${still}</g>` + sliding(12, 1) + sliding(8, 2) : ''))
 }
 
 // ── Abstract ────────────────────────────────────────────────────────────────────────────────────────
 
-/** `more` adds to the drawing, in this scene's colours (a follow light's resting glow). */
-function mesh(id = 'mesh', more: (k: Kit) => string = () => ''): string {
-  const k = sceneKit(
-    id,
-    {
-      dark: { bg: '#0c0a16', m1: '#6a4cff', m2: '#ff4f8b', m3: '#00c2b2', m4: '#ffb34d' },
-      light: { bg: '#f7f4fb', m1: '#b3a3ff', m2: '#ffadc8', m3: '#8be3d9', m4: '#ffd59a' },
-    },
-    51,
-  )
+const MESH = {
+  dark: { bg: '#0c0a16', m1: '#6a4cff', m2: '#ff4f8b', m3: '#00c2b2', m4: '#ffb34d' },
+  light: { bg: '#f7f4fb', m1: '#b3a3ff', m2: '#ffadc8', m3: '#8be3d9', m4: '#ffd59a' },
+}
+
+/** `more` adds to the drawing, in this scene's colours (a follow light's resting glow); `palette` recolours it. */
+function mesh(id = 'mesh', more: (k: Kit) => string = () => '', palette = MESH): string {
+  const k = sceneKit(id, palette, 51)
   const spots: [number, number, number, string, string, number][] = [
     [250, 200, 560, 'm1', 'translate(220px,140px)', 37],
     [1380, 260, 600, 'm2', 'translate(-200px,160px)', 53],
@@ -579,9 +580,9 @@ function mesh(id = 'mesh', more: (k: Kit) => string = () => ''): string {
   return k.svg(rules, spots.map(([, , , role]) => glow(k, role, role, 0.6)).join(''), body)
 }
 
-function lava(): string {
+function lava(id = 'lava'): string {
   const k = sceneKit(
-    'lava',
+    id,
     {
       dark: { sky0: '#1b0b25', sky1: '#2c0f2f', b1: '#ff5f6d', b2: '#ffc371', b3: '#ff8a5c' },
       light: { sky0: '#fff0e6', sky1: '#ffe3d3', b1: '#ff7b86', b2: '#ffc887', b3: '#ff9f7b' },
@@ -600,9 +601,9 @@ function lava(): string {
   return k.svg(rules, defs, s.body + blobs)
 }
 
-function silk(): string {
+function silk(id = 'silk'): string {
   const k = sceneKit(
-    'silk',
+    id,
     {
       dark: { sky0: '#0b0e1b', sky1: '#161b31', r1: '#6c7bff', r2: '#c46cff', r3: '#3fd0ff' },
       light: { sky0: '#f2f4fd', sky1: '#fafbff', r1: '#99a4ff', r2: '#d7a4ff', r3: '#8edbff' },
@@ -760,6 +761,49 @@ function pixels(): string {
   return k.svg(rules, '', body)
 }
 
+// ── Drawings made for a Live background ─────────────────────────────────────────────────────────────
+
+/** A pool: tiles under clear water, soft light drifting over them. */
+function pool(id: string): string {
+  const k = sceneKit(
+    id,
+    {
+      dark: { sky0: '#062a35', sky1: '#0b4252', tile: '#5fd0e0', glint: '#bff4ff' },
+      light: { sky0: '#bfeef5', sky1: '#e3f8fb', tile: '#2a8fa3', glint: '#ffffff' },
+    },
+    81,
+  )
+  const s = sky(k)
+  let tiles = ''
+  for (let x = 0; x <= 1600; x += 80) tiles += `<line x1="${x}" y1="0" x2="${x}" y2="1000"/>`
+  for (let y = 0; y <= 1000; y += 80) tiles += `<line x1="0" y1="${y}" x2="1600" y2="${y}"/>`
+  const rules =
+    k.move('drift-a', 'translateX(-120px)', 'translateX(140px)') +
+    k.move('drift-b', 'translateX(130px)', 'translateX(-110px)') +
+    k.play('band-1', 'drift-a', 23, ALT) +
+    k.play('band-2', 'drift-b', 31, ALT)
+  const body =
+    s.body +
+    `<g ${k.k('tile')} stroke-width="2" opacity="0.25">${tiles}</g>` +
+    `<ellipse ${k.f('glint', 'band-1')} cx="500" cy="300" rx="520" ry="70" opacity="0.12"/>` +
+    `<ellipse ${k.f('glint', 'band-2')} cx="1100" cy="680" rx="560" ry="60" opacity="0.1"/>`
+  return k.svg(rules, s.defs, body)
+}
+
+/** A grid of dots that drifts up slowly; the magnetic shader pulls it around the pointer. */
+function dotGrid(id: string): string {
+  const k = sceneKit(id, { dark: { sky0: '#0c0f1a', sky1: '#141a2c', dot: '#8ea2ff' }, light: { sky0: '#f3f5fb', sky1: '#fbfcff', dot: '#5868c8' } }, 82)
+  const s = sky(k)
+  const defs = s.defs + `<pattern ${k.id('dots')} width="56" height="56" patternUnits="userSpaceOnUse"><circle ${k.f('dot')} cx="28" cy="28" r="5"/></pattern>`
+  const rules = k.move('up', 'translateY(0px)', 'translateY(-56px)') + k.play('grid', 'up', 24)
+  return k.svg(rules, defs, s.body + `<rect ${k.c('grid')} width="1600" height="1056" fill="${k.url('dots')}" opacity="0.7"/>`)
+}
+
+const LIQUID = {
+  dark: { bg: '#08121a', m1: '#00b3a4', m2: '#ff5c8a', m3: '#4d7cff', m4: '#ffd23f' },
+  light: { bg: '#f4f8fa', m1: '#8fe0d8', m2: '#ffb3c8', m3: '#a9bcff', m4: '#ffe79a' },
+}
+
 // ── Still: grounds the app draws itself, in the theme's colours ─────────────────────────────────────
 
 /** A still card picture for a ground: a neutral stand-in, since a ground follows whatever theme is on. */
@@ -774,19 +818,42 @@ const stillPicture = (id: string, radial: boolean): string => {
 // ── The library ─────────────────────────────────────────────────────────────────────────────────────
 
 const scene = (id: string, name: string, group: BgGroup, alt: string, svg: string): BgEntry => ({ id, name, group, alt, backdrop: { scene: `ccc-${id}` }, svg })
+/** A Live background: its drawing, and the shader that plays over it (hooks/shaders/<shader>.ts). */
+const live = (id: string, shader: string, name: string, alt: string, svg: string): BgEntry => ({ ...scene(`live-${id}`, name, 'live', alt, svg), shader })
 
 export const BACKGROUNDS: BgEntry[] = [
   // Live: a shader on the graphics card (hooks/shaders) plays over these drawings on the desktop; anywhere it
   // cannot (the phone, Reduce Motion, a shader that fails or runs slow) the drawing shows alone, finished.
-  scene(
-    'live-tide',
+  live(
+    'tide',
+    'tide',
     'Rippling tide',
-    'live',
     'Water that ripples where you click and parts around your pointer',
     tide('live-tide', k => `<g ${k.k('line')} fill="none" stroke-width="2">${[50, 110, 180].map((r, i) => `<circle cx="1220" cy="300" r="${r}" opacity="${0.4 - i * 0.12}"/>`).join('')}</g>`),
   ),
-  scene('live-light', 'Follow light', 'live', 'A soft light that drifts after your pointer over glowing colour', mesh('live-light', k => `<circle cx="420" cy="320" r="340" fill="${k.url('m4')}" opacity="0.6"/>`)),
-  scene('live-aurora', 'Live aurora', 'live', 'Northern lights that flow and shimmer across the stars', aurora('live-aurora')),
+  live('light', 'light', 'Follow light', 'A soft light that drifts after your pointer over glowing colour', mesh('live-light', k => `<circle cx="420" cy="320" r="340" fill="${k.url('m4')}" opacity="0.6"/>`)),
+  live('aurora', 'aurora', 'Live aurora', 'Northern lights that flow and shimmer across the stars', aurora('live-aurora')),
+  live('liquid', 'liquid', 'Liquid colour', 'Colours that flow into each other like ink in water, and swirl around your pointer', mesh('live-liquid', () => '', LIQUID)),
+  live(
+    'hyperspace',
+    'hyperspace',
+    'Hyperspace',
+    'Stars streaming slowly past, toward wherever your pointer is',
+    stars('live-hyperspace', k =>
+      `<g ${k.k('star')} stroke-width="1.5" stroke-linecap="round" opacity="0.25">${Array.from({ length: 24 }, (_, i) => {
+        const a = (i / 24) * Math.PI * 2
+        return `<line x1="${Math.round(800 + Math.cos(a) * 90)}" y1="${Math.round(450 + Math.sin(a) * 90)}" x2="${Math.round(800 + Math.cos(a) * 700)}" y2="${Math.round(450 + Math.sin(a) * 700)}"/>`
+      }).join('')}</g>`,
+    ),
+  ),
+  live('rainglass', 'rainglass', 'Rain on glass', 'Raindrops sliding down glass, bending the city lights behind it', rainyWindow('live-rainglass', false)),
+  live('swarm', 'swarm', 'Swarm', 'A swarm of fireflies circling your pointer over a dark meadow', fireflies('live-swarm')),
+  live('caustics', 'caustics', 'Pool', 'Light dancing across the tiles of a pool; a click ripples the water', pool('live-caustics')),
+  live('metaballs', 'metaballs', 'Metaballs', 'Warm blobs that drift, merge and part; your pointer is one of them', lava('live-metaballs')),
+  live('blizzard', 'blizzard', 'Blizzard', 'Layers of snow blowing past; your pointer turns the wind', snow('live-blizzard')),
+  live('embers', 'embers', 'Embers', 'Glowing embers rising through shimmering heat', drift('live-embers')),
+  live('smoke', 'smoke', 'Smoke', 'Soft smoke curling upward and parting around your pointer', silk('live-smoke')),
+  live('dots', 'dots', 'Magnetic dots', 'A field of dots that bulges toward your pointer like a lens', dotGrid('live-dots')),
   scene('aurora', 'Northern lights', 'nature', 'Slow northern lights over a starry sky', aurora()),
   scene('tide', 'Tide', 'nature', 'Slow wave lines rolling across calm water', tide()),
   scene('rain', 'Soft rain', 'nature', 'Thin lines of rain falling softly', rain()),

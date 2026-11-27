@@ -13,6 +13,22 @@ import { changeLook, note, offerPrompt, say } from './studio-state'
 // backgrounds (scenes Claude drew for the person, kept in the store). Applying one keeps the rest of the look.
 
 const groupAtom = atom({ plugin: 'cccustomized', key: 'bgGroup' } as const, null as BgGroup | 'mine' | null)
+const qualityAtom = atom({ plugin: 'cccustomized', key: 'bgQuality' } as const, {} as Record<string, number>)
+
+/** The five quality levels, Ultra low (0) to Ultra high (4), and what each one does. High (3) is the default. */
+const QUALITY: [string, string][] = [
+  ['Ultra low', 'A still picture: no motion, almost no work for your computer.'],
+  ['Low', 'Only the drawing moves: light work, no graphics-card effects.'],
+  ['Medium', 'The live effects, lighter.'],
+  ['High', 'The full live effects.'],
+  ['Ultra high', 'Extra detail, for a strong graphics card.'],
+]
+
+/** Sets a Live background's quality and remembers it across sessions. */
+async function setQuality($: EngineInterface, id: string, level: number): Promise<void> {
+  await update($, qualityAtom, all => ({ ...all, [id]: level }))
+  await $.store.set('bgQuality', await read($, qualityAtom))
+}
 
 export const MAX_MY = 12
 const MY_ID = /^my-\d{1,6}$/
@@ -165,6 +181,9 @@ export async function backgroundsView(
     )
   }
 
+  // The quality row shows while a Live background is in use.
+  const liveOn = BACKGROUNDS.find(b => b.id === current && b.group === 'live')
+  const quality = liveOn ? ((await read($, qualityAtom))[liveOn.id] ?? 3) : 3
   const chips: [BgGroup | 'mine', string][] = [...BG_GROUPS, ...(mine.length > 0 ? [['mine', 'My backgrounds'] as [BgGroup | 'mine', string]] : [])]
   const gallery = (
     <Box key="bg-gallery" flexDirection="column" gap={1}>
@@ -180,6 +199,23 @@ export async function backgroundsView(
           />
         ))}
       </Box>
+      {liveOn && (
+        <Box key="bg-quality" flexDirection="column">
+          <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
+            <Text dimColor>Quality</Text>
+            {QUALITY.map(([label], level) => (
+              <Button
+                key={`bg-quality:${level}`}
+                label={label}
+                variant={level === quality ? 'primary' : 'secondary'}
+                {...(level === quality ? {} : { plain: true as const })}
+                onPress={() => setQuality($, liveOn.id, level)}
+              />
+            ))}
+          </Box>
+          <Text dimColor>{QUALITY[quality]?.[1]}</Text>
+        </Box>
+      )}
       {rows.map((row, r) => (
         <Box key={`bg-row:${r}`} flexDirection="row" gap={1}>
           {row.map(card)}

@@ -1,4 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { BACKGROUNDS } from '../hooks/scene-library'
 import type { On, Register } from 'claude-code'
 
 import { openStudio, start as begin, world } from './helpers'
@@ -71,7 +72,7 @@ test('get on first run answers defaults, presets and scenes', async ($, on) => {
   expect(answer.themes).toHaveLength(34)
   expect(answer.themes[0]).toEqual({ id: 'fjord', name: 'Fjord', family: 'cool' })
   expect(answer.mine).toEqual([])
-  expect(answer.backgrounds).toHaveLength(29)
+  expect(answer.backgrounds).toHaveLength(BACKGROUNDS.length)
   expect(answer.backgrounds[0]).toEqual({ name: 'Rippling tide', group: 'live', backdrop: { scene: 'ccc-live-tide' } })
   expect(answer.myBackgrounds).toEqual([])
 })

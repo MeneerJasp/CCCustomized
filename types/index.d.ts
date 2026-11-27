@@ -129,6 +129,8 @@ declare module 'claude-code' {
       blockStyles: Record<string, number>
       /** The context window's percent after each reply, newest last, the last 12. */
       contextHistory: number[]
+      /** Each Live background's quality, 0 (Ultra low) to 4 (Ultra high), by background id; High when absent. */
+      bgQuality: Record<string, number>
     }
   }
 }
