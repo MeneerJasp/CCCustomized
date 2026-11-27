@@ -94,6 +94,7 @@ declare module 'claude-code' {
       blocks: Shaped<Block[]>
       layout: Shaped<Layout>
       values: SourceValues
+      seenUpTo: string | null
       projectData: Record<string, BlockData>
       others: Others
       editing: boolean
