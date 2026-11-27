@@ -1,5 +1,5 @@
 // cccustomized cccda2470622419
-import { atom, read } from 'claude-code'
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import type { Block, Family, Look, LookColors, MineEntry, Others, StudioTab, ThemeRef } from '../types'
@@ -25,10 +25,9 @@ import {
 } from './studio-state'
 import { controlledBy } from './theme'
 
-// The Theme studio (/customize): a gallery of cards, each a picture of the app in that theme.
-// Pressing a card applies it to the whole app at once; Undo steps back.
-
-export const CUSTOMIZE = 'cccustomized-customize'
+// The Theme studio (/customize): a gallery of cards, each a picture of the app in that theme, placed in the
+// conversation itself (not a side panel). Pressing a card applies it to the whole app at once; Undo steps back;
+// Done folds the row to one line.
 
 const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as Look | null, { shape: 'look-1' })
 const othersAtom = atom({ plugin: 'cccustomized', key: 'others' } as const, null as Others)
@@ -39,6 +38,39 @@ const queryAtom = atom({ plugin: 'cccustomized', key: 'query' } as const, '')
 const tabAtom = atom({ plugin: 'cccustomized', key: 'tab' } as const, 'all' as StudioTab)
 const familyAtom = atom({ plugin: 'cccustomized', key: 'family' } as const, null as Family | null)
 const draftAtom = atom({ plugin: 'cccustomized', key: 'draft' } as const, '')
+// Which placed studio row is open (the others show folded), and how many have been placed this session.
+const rowsAtom = atom({ plugin: 'cccustomized', key: 'studioRows' } as const, { open: null as string | null, count: 0 })
+// Per row: Show all, From a colour and More, each open or closed.
+const sectionsAtom = atom({ plugin: 'cccustomized', key: 'sections' } as const, {} as Record<string, Sections>)
+
+type Sections = { all: boolean; colour: boolean; more: boolean }
+const CLOSED: Sections = { all: false, colour: false, more: false }
+
+/** Cards per row for the conversation's width. */
+export const perRow = (columns: number): number => (columns >= 120 ? 4 : columns >= 80 ? 3 : columns >= 44 ? 2 : 1)
+
+/** Places a fresh studio row at the end of the conversation, folding any that was open. */
+export async function openStudio($: EngineInterface): Promise<void> {
+  const rows = await read($, rowsAtom)
+  const id = `studio-${rows.count + 1}`
+  await update($, rowsAtom, () => ({ open: id, count: rows.count + 1 }))
+  await $.ui.place({ id })
+}
+
+async function foldStudio($: EngineInterface): Promise<void> {
+  await update($, rowsAtom, rows => ({ ...rows, open: null }))
+}
+
+async function unfoldStudio($: EngineInterface, id: string): Promise<void> {
+  await update($, rowsAtom, rows => ({ ...rows, open: id }))
+}
+
+async function toggleSection($: EngineInterface, id: string, which: keyof Sections): Promise<void> {
+  await update($, sectionsAtom, all => {
+    const now = all[id] ?? CLOSED
+    return { ...all, [id]: { ...now, [which]: !now[which] } }
+  })
+}
 
 /** One card: what it applies, its key in the drawing, its name, family and colours. */
 export type Item = { ref: ThemeRef; key: string; name: string; family: Family | 'mine'; colors: LookColors; canFavourite: boolean }
@@ -131,13 +163,30 @@ export async function startStudio($: EngineInterface): Promise<void> {
 
 export function registerStudio(on: On): void {
   on('command.run', { command: 'customize' }, async $ => {
-    await $.ui.open({ id: CUSTOMIZE, title: 'Themes', focus: true, closeOnEscape: true })
-    return { text: 'Themes opened. Press a theme to apply it; Undo takes it back. You can also just ask Claude.' }
+    await openStudio($)
+    return { text: 'Themes, below. Press a theme to apply it; Undo takes it back; Done folds it away.' }
   }).catch(() => ({ text: 'cccustomized: the studio could not open.' }))
 
-  on('ui.render', { component: 'Pane', requestId: CUSTOMIZE }, async ($, e) => {
+  on('ui.render', { component: 'Placed' }, async ($, e, next) => {
+    if (e.props.plugin !== 'cccustomized' || !e.props.id.startsWith('studio-')) return next(e)
+    const id = e.props.id
     const el = $.ui.resolve(e) as El
     const { Box, Text, Button, Input } = el
+    const rows = await read($, rowsAtom)
+    if (rows.open !== id) {
+      const folded = currentRef(await read($, lookAtom))
+      const { mine: saved } = await readStudio($)
+      const name = folded === null ? "the app's own" : (filterThemes({ query: '', tab: 'all', family: null, favourites: [], recent: [], mine: saved }).find(i => refKey(i.ref) === refKey(folded))?.name ?? (folded.kind === 'seed' ? `From ${folded.seed}` : "the app's own"))
+      return (
+        <Box flexDirection="row" justifyContent="space-between" borderStyle="round" paddingX={1}>
+          <Text dimColor>
+            Theme: <Text bold>{name}</Text>
+          </Text>
+          <Button key={`reopen:${id}`} label="Open themes" plain onPress={() => unfoldStudio($, id)} />
+        </Box>
+      )
+    }
+    const open = (await read($, sectionsAtom))[id] ?? CLOSED
     const canDraw = el.Svg !== undefined && (e.surface === 'desktop' || e.surface === 'mobile')
     const look = await read($, lookAtom)
     const current = currentRef(look)
@@ -150,10 +199,15 @@ export function registerStudio(on: On): void {
     const family = await read($, familyAtom)
     const draft = await read($, draftAtom)
     const draftSeed = parseColor(draft)
-    const items = filterThemes({ query, tab, family, favourites, recent, mine })
-    const perRow = e.props.bodyColumns >= 44 ? 2 : 1
-    const rows: Item[][] = []
-    for (let i = 0; i < items.length; i += perRow) rows.push(items.slice(i, i + perRow))
+    const found = filterThemes({ query, tab, family, favourites, recent, mine })
+    const across = perRow(e.viewport?.columns ?? 100)
+    const width = `${Math.floor(100 / across)}%`
+    // Browsing everything shows two rows until Show all; a search, tab or family shows every match.
+    const isBrowsing = query.trim() === '' && tab === 'all' && family === null
+    const canFold = isBrowsing && found.length > across * 2
+    const items = canFold && !open.all ? found.slice(0, across * 2) : found
+    const grid: Item[][] = []
+    for (let i = 0; i < items.length; i += across) grid.push(items.slice(i, i + across))
 
     const card = (item: Item) => {
       const isApplied = currentKey === refKey(item.ref)
@@ -163,7 +217,7 @@ export function registerStudio(on: On): void {
         <Box
           key={`card:${item.key}`}
           flexDirection="column"
-          width={perRow === 2 ? '50%' : '100%'}
+          width={width}
           borderStyle="round"
           paddingX={1}
           {...(isApplied ? { borderColor: accent } : {})}
@@ -195,13 +249,16 @@ export function registerStudio(on: On): void {
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="row" justifyContent="space-between" alignItems="center">
           <Text>
-            {notice ?? (appliedName !== null ? `Applied ${appliedName}` : 'Press a theme: it applies to the whole app at once.')}
+            <Text bold>Themes</Text>
+            <Text dimColor>{appliedName !== null ? ` · ${appliedName}` : ''}</Text>
           </Text>
           <Box flexDirection="row" gap={1}>
             <Button key="undo" label="Undo" onPress={() => undoLook($)} />
             <Button key="surprise" label="Surprise me" onPress={() => surprise($)} />
+            <Button key="done" label="Done" variant="primary" onPress={() => foldStudio($)} />
           </Box>
         </Box>
+        <Text dimColor>{notice ?? 'Press a theme: it applies to the whole app at once.'}</Text>
         {owners.length > 0 && (
           <Text dimColor>
             {owners.map(o => `${ATTR_NAMES[o.attr] ?? o.attr} set by ${o.plugin}`).join(' · ')}. Yours fills in the rest.
@@ -233,12 +290,25 @@ export function registerStudio(on: On): void {
         {items.length === 0 ? (
           <Text dimColor>{empty}</Text>
         ) : (
-          rows.map((row, r) => (
+          grid.map((row, r) => (
             <Box key={`row:${r}`} flexDirection="row" gap={1}>
               {row.map(card)}
             </Box>
           ))
         )}
+        {canFold && (
+          <Button
+            key="show-all"
+            label={open.all ? 'Show fewer' : `Show all ${found.length}`}
+            plain
+            onPress={() => toggleSection($, id, 'all')}
+          />
+        )}
+        <Box flexDirection="row" gap={1}>
+          <Button key="section:colour" label={`From a colour ${open.colour ? '▾' : '▸'}`} plain onPress={() => toggleSection($, id, 'colour')} />
+          <Button key="section:more" label={`More ${open.more ? '▾' : '▸'}`} plain onPress={() => toggleSection($, id, 'more')} />
+        </Box>
+        {open.colour && (
         <Box key="from-colour" flexDirection="column" borderStyle="round" paddingX={1} gap={1}>
           <Text>
             <Text bold>From a colour</Text> <Text dimColor>a whole theme, light and dark</Text>
@@ -251,7 +321,7 @@ export function registerStudio(on: On): void {
             onSubmit={(v: string) => applyDraft($, v)}
           />
           {draftSeed !== null && (
-            <Box key="draft-preview" flexDirection="column" width={perRow === 2 ? '50%' : '100%'}>
+            <Box key="draft-preview" flexDirection="column" width={width}>
               {picture(el, canDraw, themeFromColor(draftSeed), `Preview of a theme from ${draftSeed}`)}
             </Box>
           )}
@@ -260,7 +330,8 @@ export function registerStudio(on: On): void {
             <Button key="draft-save" label="Save to Mine" onPress={() => saveDraft($)} />
           </Box>
         </Box>
-        {moreRow($, el, look, await read($, pendingAtom), await read($, blocksAtom))}
+        )}
+        {open.more && moreRow($, el, look, await read($, pendingAtom), await read($, blocksAtom))}
       </Box>
     )
   })

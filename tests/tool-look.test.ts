@@ -1,6 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On, Register } from 'claude-code'
 
+import { openStudio, start as begin, world } from './helpers'
+
 const LOOK_TOOL = 'mcp__cccustomized__look'
 
 // A second visual mod, driven through pretend tools; it reports what it gets back through $.ui.log.
@@ -201,16 +203,10 @@ test('switching from a colour theme to a library theme replaces it cleanly', asy
 })
 
 test('a theme change made through the tool can be undone in the studio', async ($, on) => {
-  const { stored } = engine(on, { look: { v: 1, preset: 'ocean' } })
-  await start($)
+  const { stored } = world(on, { look: { v: 1, preset: 'ocean' } })
+  await begin($)
   await look($, { action: 'set', look: { v: 1, preset: 'fjord' } })
-  const ui = await $.ui.mount({
-    plugin: 'cccustomized',
-    surface: 'desktop',
-    component: 'Pane',
-    requestId: 'cccustomized-customize',
-    props: { title: 'Themes', isFocused: true, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} },
-  })
+  const ui = await openStudio($)
   await ui.press({ key: 'undo' })
   expect((stored.look as { preset?: string }).preset).toBe('ocean')
   await ui.unmount()

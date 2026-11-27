@@ -22,6 +22,8 @@ export const world = (
   const opened: string[] = []
   const closed: string[] = []
   const status: (string | undefined)[] = []
+  const placed: string[] = []
+  const scrolled: unknown[] = []
   on('store.get', (_, e) => ({ value: stored[(e as { key: string }).key] }) as never)
   on('store.set', (_, e) => {
     const { key, value } = e as unknown as { key: string; value: unknown }
@@ -63,6 +65,15 @@ export const world = (
     closed.push((e as { id: string }).id)
     return { value: undefined } as never
   })
+  on('ui.place', (_, e) => {
+    const id = (e as { id: string }).id
+    placed.push(id)
+    return { value: { isPlaced: true, requestId: `row-${id}` } } as never
+  })
+  on('ui.scroll', (_, e) => {
+    scrolled.push(e)
+    return { value: {} } as never
+  })
   on('ui.status', (_, e) => {
     status.push((e as { text?: string }).text)
     return { value: undefined } as never
@@ -81,7 +92,7 @@ export const world = (
     seen.push({ op: 'clear', by: next.origin.plugin })
     return { value: { isDrawn: false, reason: 'cleared' } }
   })
-  return { seen, registered, logs, stored, opened, closed, status, clock: undefined as ReturnType<typeof mock.clock> | undefined }
+  return { seen, registered, logs, stored, opened, closed, status, placed, scrolled }
 }
 
 type Engine$ = { session: { start: (e: never) => Promise<unknown> }; tool: { call: (e: never) => Promise<unknown> } }
@@ -112,3 +123,44 @@ export const stat = (id: string, extra: Record<string, unknown> = {}) => ({
   data: { value: '1' },
   ...extra,
 })
+
+type Surface = 'terminal' | 'desktop' | 'vscode' | 'mobile'
+
+/** A row of ours placed in the conversation, as a surface asks to draw it. */
+export const placedRow = <S extends Surface>(id: string, surface: S, columns = 100) =>
+  ({
+    plugin: 'cccustomized',
+    surface,
+    component: 'Placed',
+    requestId: `row-${id}`,
+    props: { id, plugin: 'cccustomized' },
+    viewport: { columns, rows: 60 },
+  }) as const
+
+export const customize = ($: { command: { run: (e: never) => Promise<unknown> } }) =>
+  $.command.run({ command: 'customize', args: '', origin: { kind: 'person' }, presentation: { isFullscreen: true, columns: 120 } } as never)
+
+/**
+ * Opens the studio the way a person does (/customize places it in the conversation) and mounts its row.
+ * `full` also opens Show all, From a colour and More, so every key is on screen.
+ */
+export async function openStudio<S extends Surface = 'desktop'>(
+  $: { command: { run: (e: never) => Promise<unknown> }; ui: { mount: (t: never) => Promise<unknown> } },
+  opts: { surface?: S; columns?: number; full?: boolean; id?: string } = {},
+) {
+  await customize($)
+  const ui = (await $.ui.mount(placedRow(opts.id ?? 'studio-1', (opts.surface ?? 'desktop') as S, opts.columns ?? 100) as never)) as {
+    press: (t: { key: string }) => Promise<unknown>
+    input: (t: { key: string; text: string; kind?: 'change' | 'submit' }) => Promise<unknown>
+    select: (t: { key: string; value: string }) => Promise<unknown>
+    find: (q: Record<string, unknown>) => Promise<{ key: string | undefined; props: Record<string, unknown>; text: string } | undefined>
+    findAll: (q: Record<string, unknown>) => Promise<{ key: string | undefined; props: Record<string, unknown>; text: string }[]>
+    unmount: () => Promise<void>
+  }
+  if (opts.full) {
+    await ui.press({ key: 'show-all' })
+    await ui.press({ key: 'section:colour' })
+    await ui.press({ key: 'section:more' })
+  }
+  return ui
+}

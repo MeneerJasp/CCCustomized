@@ -2,23 +2,14 @@ import { expect, test } from 'claude-code/testing'
 
 import { readStudio } from '../hooks/studio-state'
 import type { Look, MineEntry } from '../types'
-import { start, world } from './helpers'
-
-const studio = (surface: 'desktop' | 'terminal' = 'desktop', bodyColumns = 70) =>
-  ({
-    plugin: 'cccustomized',
-    surface,
-    component: 'Pane',
-    requestId: 'cccustomized-customize',
-    props: { title: 'Themes', isFocused: true, bodyColumns, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} },
-  }) as const
+import { customize, openStudio, placedRow, start, world } from './helpers'
 
 const presetOf = (stored: Record<string, unknown>) => (stored.look as Look | undefined)?.preset
 
 test('applying a theme then undo restores the look before it', async ($, on) => {
   const { stored } = world(on, { look: { v: 1, preset: 'ocean' } })
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   await ui.press({ key: 'apply:fjord' })
   expect(presetOf(stored)).toBe('fjord')
   expect(await ui.find({ text: /Applied Fjord/ })).toBeDefined()
@@ -30,7 +21,7 @@ test('applying a theme then undo restores the look before it', async ($, on) => 
 test('applying a theme keeps the background and message style', async ($, on) => {
   const { stored } = world(on, { look: { v: 1, preset: 'ocean', backdrop: { scene: 'ccc-tide' }, style: { Text: { fontSize: 16 } } } })
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   await ui.press({ key: 'apply:ember' })
   expect(stored.look).toEqual({ v: 1, preset: 'ember', backdrop: { scene: 'ccc-tide' }, style: { Text: { fontSize: 16 } } })
   await ui.unmount()
@@ -40,7 +31,7 @@ test('undo with nothing to undo says so and changes nothing', async ($, on) => {
   const { seen } = world(on, { look: { v: 1, preset: 'ocean' } })
   await start($)
   const before = seen.length
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   await ui.press({ key: 'undo' })
   expect(await ui.find({ text: /Nothing to undo/ })).toBeDefined()
   expect(seen).toHaveLength(before)
@@ -52,7 +43,7 @@ test('a refused apply changes nothing and leaves nothing to undo', async ($, on)
     refuse: args => ((args.colors as { label?: string } | undefined)?.label === 'Fjord' ? 'colors: refused' : undefined),
   })
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   await ui.press({ key: 'apply:fjord' })
   expect(presetOf(stored)).toBe('ocean')
   expect(await ui.find({ text: /Couldn't apply Fjord/ })).toBeDefined()
@@ -64,7 +55,7 @@ test('a refused apply changes nothing and leaves nothing to undo', async ($, on)
 test('recent keeps the last 12, newest first, with no repeats', async ($, on) => {
   const { stored } = world(on)
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   const ids = ['fjord', 'midnight', 'ember', 'petal', 'moss', 'ocean', 'sunset', 'paper', 'forest', 'lavender', 'citrus', 'rosewood', 'sakura']
   for (const id of ids) await ui.press({ key: `apply:${id}` })
   await ui.press({ key: 'apply:citrus' })
@@ -79,7 +70,7 @@ test('recent keeps the last 12, newest first, with no repeats', async ($, on) =>
 test('favourites toggle on and off, and are kept in the store', async ($, on) => {
   const { stored } = world(on)
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   await ui.press({ key: 'fav:fjord' })
   await ui.press({ key: 'fav:ember' })
   expect(stored.favourites).toEqual(['fjord', 'ember'])
@@ -91,7 +82,7 @@ test('favourites toggle on and off, and are kept in the store', async ($, on) =>
 test('a colour typed any way makes a theme; saved to Mine it applies as a seed look', async ($, on) => {
   const { stored } = world(on)
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   await ui.input({ key: 'draft', text: ' Teal ' })
   expect((stored.look as Look).seed).toBe('#008080')
   await ui.input({ key: 'draft', text: '#D6336C', kind: 'change' })
@@ -107,7 +98,7 @@ test('a colour typed any way makes a theme; saved to Mine it applies as a seed l
 test('a typed word that is not a colour says so and changes nothing', async ($, on) => {
   const { stored } = world(on, { look: { v: 1, preset: 'ocean' } })
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   await ui.input({ key: 'draft', text: 'nope' })
   expect(await ui.find({ text: /is not a colour/ })).toBeDefined()
   expect(presetOf(stored)).toBe('ocean')
@@ -117,7 +108,7 @@ test('a typed word that is not a colour says so and changes nothing', async ($, 
 test('surprise never repeats the current theme or the last three', async ($, on) => {
   const { stored } = world(on, { look: { v: 1, preset: 'fjord' }, recent: ['library:ocean', 'library:ember', 'library:moss'] })
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   for (let i = 0; i < 10; i++) {
     const avoid = [presetOf(stored), ...(stored.recent as string[]).slice(0, 3).map(r => r.replace('library:', ''))]
     await ui.press({ key: 'surprise' })
@@ -140,11 +131,12 @@ test('stale favourites, recent and Mine entries are skipped', async () => {
   })
 })
 
-test('/customize opens the studio', async ($, on) => {
-  const { opened } = world(on)
+test('/customize places the studio in the conversation, not in a side panel', async ($, on) => {
+  const { placed, opened } = world(on)
   await start($)
-  await $.command.run({ command: 'customize', args: '', origin: { kind: 'person' }, presentation: { isFullscreen: true, columns: 120 } } as never)
-  expect(opened).toContain('cccustomized-customize')
+  await customize($)
+  expect(placed).toEqual(['studio-1'])
+  expect(opened).not.toContain('cccustomized-customize')
 })
 
 // ── The gallery (Task 7) ─────────────────────────────────────────────────────────────────────────
@@ -158,11 +150,11 @@ const applyKeys = async (ui: { findAll: (q: { type: string }) => Promise<{ key: 
 test('the gallery shows all 34 themes with pictures on desktop and colour blocks on the terminal', async ($, on) => {
   world(on)
   await start($)
-  const desk = await $.ui.mount(studio('desktop'))
+  const desk = await openStudio($, { surface: 'desktop', full: true })
   expect(await applyKeys(desk)).toHaveLength(34)
   expect(await desk.findAll({ type: 'Svg' })).toHaveLength(34)
   await desk.unmount()
-  const term = await $.ui.mount(studio('terminal'))
+  const term = await openStudio($, { surface: 'terminal', full: true, id: 'studio-2' })
   expect(await applyKeys(term)).toHaveLength(34)
   expect(await term.find({ type: 'Svg' })).toBeUndefined()
   expect(await term.find({ text: /██/ })).toBeDefined()
@@ -172,7 +164,7 @@ test('the gallery shows all 34 themes with pictures on desktop and colour blocks
 test('pressing a card marks it applied with its own accent frame', async ($, on) => {
   world(on)
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   await ui.press({ key: 'apply:fjord' })
   const accent = themeColors(themeById('fjord')!).roles?.accent
   expect((await ui.find({ key: 'card:fjord' }))?.props).toMatchObject({ borderColor: accent })
@@ -184,7 +176,7 @@ test('pressing a card marks it applied with its own accent frame', async ($, on)
 test('search filters as you type, by name or family', async ($, on) => {
   world(on)
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   await ui.input({ key: 'search', text: 'cool', kind: 'change' })
   const cool = THEMES.filter(t => t.family === 'cool').map(t => `apply:${t.id}`)
   expect((await applyKeys(ui)).sort()).toEqual(cool.sort())
@@ -198,7 +190,7 @@ test('search filters as you type, by name or family', async ($, on) => {
 test('family chips and tabs combine, and pressing the active chip clears it', async ($, on) => {
   world(on, { favourites: ['ember', 'fjord'] })
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   await ui.press({ key: 'fam:warm' })
   expect((await applyKeys(ui)).sort()).toEqual(THEMES.filter(t => t.family === 'warm').map(t => `apply:${t.id}`).sort())
   await ui.press({ key: 'tab:fav' })
@@ -211,10 +203,10 @@ test('family chips and tabs combine, and pressing the active chip clears it', as
 test('two cards a row in a wide pane, one in a narrow one', async ($, on) => {
   world(on)
   await start($)
-  const wide = await $.ui.mount(studio('desktop', 70))
+  const wide = await openStudio($, { columns: 70, full: true })
   expect((await wide.find({ key: 'card:fjord' }))?.props.width).toBe('50%')
   await wide.unmount()
-  const narrow = await $.ui.mount(studio('desktop', 30))
+  const narrow = await openStudio($, { columns: 30, full: true, id: 'studio-2' })
   expect((await narrow.find({ key: 'card:fjord' }))?.props.width).toBe('100%')
   await narrow.unmount()
 })
@@ -222,7 +214,7 @@ test('two cards a row in a wide pane, one in a narrow one', async ($, on) => {
 test('a typed colour shows a live preview before you apply it', async ($, on) => {
   world(on)
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   expect(await ui.find({ key: 'draft-preview' })).toBeUndefined()
   await ui.input({ key: 'draft', text: 'teal', kind: 'change' })
   expect(await ui.find({ key: 'draft-preview' })).toBeDefined()
@@ -232,7 +224,7 @@ test('a typed colour shows a live preview before you apply it', async ($, on) =>
 test('every empty state says what to do', async ($, on) => {
   world(on)
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   await ui.press({ key: 'tab:fav' })
   expect(await ui.find({ text: /No favourites yet/ })).toBeDefined()
   await ui.press({ key: 'tab:recent' })
@@ -245,7 +237,7 @@ test('every empty state says what to do', async ($, on) => {
 test('Mine shows saved colours, and Recent shows what was applied, newest first', async ($, on) => {
   world(on, { mine: [{ id: 'mine-d6336c', name: 'Raspberry', seed: '#d6336c' }] })
   await start($)
-  const ui = await $.ui.mount(studio())
+  const ui = await openStudio($, { full: true })
   await ui.press({ key: 'tab:mine' })
   expect(await applyKeys(ui)).toEqual(['apply:mine-d6336c'])
   await ui.press({ key: 'apply:mine-d6336c' })
@@ -263,4 +255,88 @@ test('filterThemes is pure: query, tab and family together', () => {
   expect(filterThemes({ ...opts, tab: 'recent', recent: [{ kind: 'seed', seed: '#123456' }] })).toEqual([
     expect.objectContaining({ key: 'seed-123456', name: 'From #123456' }),
   ])
+})
+
+// ── In the conversation (Task 10) ────────────────────────────────────────────────────────────────
+
+test("another plugin's placed row is left to it", async ($, on) => {
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>theirs</Text>
+  })
+  world(on)
+  await start($)
+  const ui = await $.ui.mount({ ...placedRow('studio-1', 'desktop'), props: { id: 'studio-1', plugin: 'other-mod' } })
+  expect(await ui.find({ key: 'undo' })).toBeUndefined()
+  expect(await ui.find({ text: /theirs/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('Done folds the studio to one line, and Open themes unfolds it', async ($, on) => {
+  world(on, { look: { v: 1, preset: 'fjord' } })
+  await start($)
+  const ui = await openStudio($)
+  await ui.press({ key: 'done' })
+  expect(await ui.find({ key: 'undo' })).toBeUndefined()
+  expect(await ui.find({ text: /Theme: Fjord/ })).toBeDefined()
+  await ui.press({ key: 'reopen:studio-1' })
+  expect(await ui.find({ key: 'undo' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a second /customize folds the first and places a new one at the end', async ($, on) => {
+  const { placed } = world(on)
+  await start($)
+  await customize($)
+  await customize($)
+  expect(placed).toEqual(['studio-1', 'studio-2'])
+  const first = await $.ui.mount(placedRow('studio-1', 'desktop'))
+  expect(await first.find({ key: 'undo' })).toBeUndefined()
+  expect(await first.find({ key: 'reopen:studio-1' })).toBeDefined()
+  await first.unmount()
+  const second = await $.ui.mount(placedRow('studio-2', 'desktop'))
+  expect(await second.find({ key: 'undo' })).toBeDefined()
+  await second.unmount()
+})
+
+test('cards per row follow the conversation width: 4, 3, 2, 1', async ($, on) => {
+  world(on)
+  await start($)
+  const widths: Record<number, string> = { 130: '25%', 90: '33%', 60: '50%', 30: '100%' }
+  let n = 0
+  for (const [columns, width] of Object.entries(widths)) {
+    n += 1
+    const ui = await openStudio($, { columns: Number(columns), id: `studio-${n}` })
+    expect({ columns, width: (await ui.find({ key: 'card:fjord' }))?.props.width }).toEqual({ columns, width })
+    await ui.unmount()
+  }
+})
+
+test('the gallery shows two rows until Show all; a search shows every match', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openStudio($, { columns: 130 })
+  expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('apply:'))).toHaveLength(8)
+  await ui.press({ key: 'show-all' })
+  expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('apply:'))).toHaveLength(34)
+  await ui.press({ key: 'show-all' })
+  await ui.input({ key: 'search', text: 'a', kind: 'change' })
+  const hits = THEMES.filter(t => t.name.toLowerCase().includes('a') || t.family.includes('a')).length
+  expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('apply:')).length).toBeGreaterThanOrEqual(Math.min(hits, 9))
+  await ui.unmount()
+})
+
+test('From a colour and More open and close with a button', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openStudio($)
+  expect(await ui.find({ key: 'draft' })).toBeUndefined()
+  expect(await ui.find({ key: 'background' })).toBeUndefined()
+  await ui.press({ key: 'section:colour' })
+  expect(await ui.find({ key: 'draft' })).toBeDefined()
+  await ui.press({ key: 'section:more' })
+  expect(await ui.find({ key: 'background' })).toBeDefined()
+  await ui.press({ key: 'section:colour' })
+  expect(await ui.find({ key: 'draft' })).toBeUndefined()
+  await ui.unmount()
 })

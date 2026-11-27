@@ -115,6 +115,8 @@ declare module 'claude-code' {
       tab: StudioTab
       family: Family | null
       draft: string
+      studioRows: { open: string | null; count: number }
+      sections: Record<string, { all: boolean; colour: boolean; more: boolean }>
       pending: boolean
     }
   }
