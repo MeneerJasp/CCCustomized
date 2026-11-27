@@ -33,7 +33,7 @@ test('on first run the panel draws with nothing stored', async ($, on) => {
   await start($)
   for (const surface of ['desktop', 'terminal'] as const) {
     const ui = await $.ui.mount(pane(surface))
-    expect((await ui.find({ key: 'preset' }))?.props).toMatchObject({ value: 'none' })
+    expect((await ui.find({ key: 'background' }))?.props).toMatchObject({ value: 'none' })
     expect(await ui.find({ key: 'apply-now' })).toBeUndefined()
     await ui.unmount()
   }
@@ -43,7 +43,7 @@ test('picking a preset applies and stores it', async ($, on) => {
   const { stored, seen } = world(on)
   await start($)
   const ui = await $.ui.mount(pane())
-  await ui.select({ key: 'preset', value: 'ocean' })
+  await ui.press({ key: 'apply:ocean' })
   expect((stored.look as Look).preset).toBe('ocean')
   expect(seen.at(-1)).toMatchObject({ op: 'set', by: 'cccustomized', args: { colors: { label: 'Ocean' } } })
   await ui.unmount()
@@ -87,7 +87,7 @@ test("with another mod's scene standing, a pick waits for the next session and o
   const ui = await $.ui.mount(pane())
   expect(await ui.find({ text: /Background set by other-mod/ })).toBeDefined()
   const before = seen.length
-  await ui.select({ key: 'preset', value: 'forest' })
+  await ui.press({ key: 'apply:forest' })
   expect(seen).toHaveLength(before)
   expect(await ui.find({ text: /next session/ })).toBeDefined()
   await ui.press({ key: 'apply-now' })

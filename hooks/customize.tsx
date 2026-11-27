@@ -1,24 +1,17 @@
-import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On } from 'claude-code'
+import { update, atom } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
 
-import type { Block, Look, LookBackdrop, Others } from '../types'
+import type { Block, Look, LookBackdrop } from '../types'
 import { removeBlock } from './blocks'
 import { setEditing } from './edit'
 import { DASHBOARD } from './layout'
 import { loadLook, validateLook } from './look'
-import { THEMES } from './library'
 import { SCENE_ALT, SCENES } from './scenes'
-import { type ApplyResult, applyAndSave, applyLook, controlledBy } from './theme'
+import { type ApplyResult, applyAndSave, applyLook } from './theme'
 
-// /customize: presets, background, font and size for people who'd rather click than ask Claude.
-// Every pick goes through the same checks and coexistence rules as the look tool.
+// The studio's "More" row: background, font and text size pickers, Apply now, Edit layout, Reset, and the
+// blocks list. Each gets a proper editor of its own later; until then they stay here, working.
 
-export const CUSTOMIZE = 'cccustomized-customize'
-
-const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as Look | null, { shape: 'look-1' })
-const othersAtom = atom({ plugin: 'cccustomized', key: 'others' } as const, null as Others)
-const pendingAtom = atom({ plugin: 'cccustomized', key: 'pending' } as const, false)
-const blocksAtom = atom({ plugin: 'cccustomized', key: 'blocks' } as const, [] as Block[], { shape: 'blocks-1' })
 const noticeAtom = atom({ plugin: 'cccustomized', key: 'notice' } as const, null as string | null)
 
 const BACKGROUNDS: Record<string, { label: string; backdrop?: LookBackdrop }> = {
@@ -30,7 +23,7 @@ const BACKGROUNDS: Record<string, { label: string; backdrop?: LookBackdrop }> = 
 const FONTS = ['sans', 'serif', 'mono', 'code', 'cursive'] as const
 const SIZES = ['13', '15', '17', '20'] as const
 const FONT_PARTS = ['Text', 'Heading', 'UserMessage', 'AssistantMessage'] as const
-const ATTR_NAMES: Record<string, string> = {
+export const ATTR_NAMES: Record<string, string> = {
   backdrop: 'Background',
   colors: 'Colours',
   style: 'Message style',
@@ -114,80 +107,53 @@ async function openLayoutEditor($: EngineInterface): Promise<void> {
   await setEditing($, true)
 }
 
-/** Session start step: the /customize command. */
-export async function startCustomize($: EngineInterface): Promise<void> {
-  await $.command.register({ name: 'customize', description: 'Change the look of the app and manage dashboard blocks' })
-}
+type El = Record<string, any>
 
-export function registerCustomize(on: On): void {
-  on('command.run', { command: 'customize' }, async $ => {
-    await $.ui.open({ id: CUSTOMIZE, title: 'Customize', focus: true, closeOnEscape: true })
-    return { text: 'Customize opened. You can also just ask Claude to change the look.' }
-  }).catch(() => ({ text: 'cccustomized: Customize could not open.' }))
-
-  on('ui.render', { component: 'Pane', requestId: CUSTOMIZE }, async ($, e) => {
-    const { Box, Text, Button, Select } = $.ui.resolve(e) as Record<string, any>
-    const look = await read($, lookAtom)
-    const owners = controlledBy(await read($, othersAtom))
-    const isPending = await read($, pendingAtom)
-    const blocks = await read($, blocksAtom)
-    const notice = await read($, noticeAtom)
-    const text = look?.style?.Text as Rule | undefined
-    const font = (text?.fontFamily as string[] | undefined)?.[0] ?? 'default'
-    const size = typeof text?.fontSize === 'number' ? String(text.fontSize) : 'default'
-    return (
-      <Box flexDirection="column" gap={1}>
-        <Text dimColor>Pick below, or just ask Claude, for example "make it look like a rainy evening".</Text>
-        {owners.length > 0 && (
-          <Text dimColor>
-            {owners.map(o => `${ATTR_NAMES[o.attr] ?? o.attr} set by ${o.plugin}`).join(' · ')}. Yours fills in the rest.
-          </Text>
-        )}
-        <Select
-          key="preset"
-          label="Colours"
-          value={look?.preset ?? 'none'}
-          options={[{ label: "The app's own", value: 'none' }, ...THEMES.map(t => ({ label: t.name, value: t.id }))]}
-          onSelect={(value: string) => pick($, l => (value === 'none' ? without(l, 'preset') : { ...l, preset: value }))}
-        />
-        <Select
-          key="background"
-          label="Background"
-          value={backgroundOf(look)}
-          options={Object.entries(BACKGROUNDS).map(([value, b]) => ({ label: b.label, value }))}
-          onSelect={(value: string) => pick($, l => (BACKGROUNDS[value]?.backdrop ? { ...l, backdrop: BACKGROUNDS[value].backdrop } : without(l, 'backdrop')))}
-        />
-        <Select
-          key="font"
-          label="Font"
-          value={font}
-          options={[{ label: "The app's own", value: 'default' }, ...FONTS.map(f => ({ label: f, value: f }))]}
-          onSelect={(value: string) => pick($, l => withFont(l, value === 'default' ? null : value))}
-        />
-        <Select
-          key="size"
-          label="Text size"
-          value={size}
-          options={[{ label: "The app's own", value: 'default' }, ...SIZES.map(s => ({ label: `${s} pt`, value: s }))]}
-          onSelect={(value: string) => pick($, l => withSize(l, value === 'default' ? null : Number(value)))}
-        />
-        {notice !== null && <Text>{notice}</Text>}
-        <Box flexDirection="row" flexWrap="wrap" gap={1}>
-          {isPending && <Button key="apply-now" label="Apply now" variant="primary" onPress={() => applyNow($)} />}
-          <Button key="edit-layout" label="Edit layout" onPress={() => openLayoutEditor($)} />
-          <Button key="reset" label="Reset look" onPress={() => resetLook($)} />
-        </Box>
-        {blocks.length > 0 && <Text dimColor>Blocks</Text>}
-        {blocks.map(b => (
-          <Box key={`row-${b.id}`} flexDirection="row" gap={1}>
-            <Text>
-              {b.title}
-              {b.owner !== 'claude' && b.owner !== 'person' ? <Text dimColor> from {b.owner}</Text> : null}
-            </Text>
-            <Button key={`rm:${b.id}`} label="Remove" onPress={() => removeBlock($, b.id, 'person')} />
-          </Box>
-        ))}
+/** The More row. A plain call: the engine keeps $ out of props. */
+export function moreRow($: EngineInterface, el: El, look: Look | null, isPending: boolean, blocks: Block[]) {
+  const { Box, Text, Button, Select } = el
+  const text = look?.style?.Text as Rule | undefined
+  const font = (text?.fontFamily as string[] | undefined)?.[0] ?? 'default'
+  const size = typeof text?.fontSize === 'number' ? String(text.fontSize) : 'default'
+  return (
+    <Box flexDirection="column" gap={1}>
+      <Text bold>More</Text>
+      <Select
+        key="background"
+        label="Background"
+        value={backgroundOf(look)}
+        options={Object.entries(BACKGROUNDS).map(([value, b]) => ({ label: b.label, value }))}
+        onSelect={(value: string) => pick($, l => (BACKGROUNDS[value]?.backdrop ? { ...l, backdrop: BACKGROUNDS[value].backdrop } : without(l, 'backdrop')))}
+      />
+      <Select
+        key="font"
+        label="Font"
+        value={font}
+        options={[{ label: "The app's own", value: 'default' }, ...FONTS.map(f => ({ label: f, value: f }))]}
+        onSelect={(value: string) => pick($, l => withFont(l, value === 'default' ? null : value))}
+      />
+      <Select
+        key="size"
+        label="Text size"
+        value={size}
+        options={[{ label: "The app's own", value: 'default' }, ...SIZES.map(s => ({ label: `${s} pt`, value: s }))]}
+        onSelect={(value: string) => pick($, l => withSize(l, value === 'default' ? null : Number(value)))}
+      />
+      <Box flexDirection="row" flexWrap="wrap" gap={1}>
+        {isPending && <Button key="apply-now" label="Apply now" variant="primary" onPress={() => applyNow($)} />}
+        <Button key="edit-layout" label="Edit layout" onPress={() => openLayoutEditor($)} />
+        <Button key="reset" label="Reset look" onPress={() => resetLook($)} />
       </Box>
-    )
-  })
+      {blocks.length > 0 && <Text dimColor>Blocks</Text>}
+      {blocks.map(b => (
+        <Box key={`row-${b.id}`} flexDirection="row" gap={1}>
+          <Text>
+            {b.title}
+            {b.owner !== 'claude' && b.owner !== 'person' ? <Text dimColor> from {b.owner}</Text> : null}
+          </Text>
+          <Button key={`rm:${b.id}`} label="Remove" onPress={() => removeBlock($, b.id, 'person')} />
+        </Box>
+      ))}
+    </Box>
+  )
 }

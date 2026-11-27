@@ -41,6 +41,10 @@ export type Look = {
 
 export type Family = 'warm' | 'cool' | 'neutral' | 'pastel' | 'vivid' | 'retro' | 'contrast'
 
+export type ThemeRef = { kind: 'library'; id: string } | { kind: 'seed'; seed: string; name?: string }
+export type MineEntry = { id: string; name: string; seed: string }
+export type StudioTab = 'all' | 'fav' | 'recent' | 'mine'
+
 export type Place = 'dashboard' | 'float' | 'band' | 'status'
 export type BlockLayoutKind = 'stat' | 'list' | 'progress' | 'text'
 export type Source = 'context' | 'limits' | 'cost' | 'model' | 'branch' | 'turns' | 'tools' | 'clock' | 'manual'
@@ -106,6 +110,11 @@ declare module 'claude-code' {
       selected: string | null
       notice: string | null
       verified: string[]
+      undo: Shaped<(Look | null)[]>
+      query: string
+      tab: StudioTab
+      family: Family | null
+      draft: string
       pending: boolean
     }
   }
