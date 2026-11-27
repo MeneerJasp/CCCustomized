@@ -12,12 +12,9 @@ const SELF = 'cccustomized'
 const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as Look | null, { shape: 'look-1' })
 const othersAtom = atom({ plugin: 'cccustomized', key: 'others' } as const, null as Others)
 const pendingAtom = atom({ plugin: 'cccustomized', key: 'pending' } as const, false)
-// Our attributes the app has accepted. Only these ride along in another mod's call: an attribute
-// the app refused would make it refuse their whole theme too.
-const verifiedAtom = atom({ plugin: 'cccustomized', key: 'verified' } as const, [] as string[])
 
 export type ApplyResult =
-  | { applied: true; dropped: string[]; accepted: string[] }
+  | { applied: true; dropped: string[]; accepted: Record<string, string> }
   | { applied: false; pending: true; by: string }
   | { applied: false; error: string }
 
@@ -35,24 +32,30 @@ const ourArgs = (look: Look | null): { args: Args } | { error: string } => {
   return built.ok ? { args: built.value.args as Args } : { error: built.error }
 }
 
-/** Sets args, dropping sound then style if the app refuses them. Says what it dropped and what it sent. */
+/**
+ * Sets args. If the app refuses them, tries without sound, then without style, then without both, so only
+ * what was refused is dropped (a refused style never takes a good sound with it). Says what it dropped and sent.
+ */
 async function setWithFallback($: EngineInterface, args: Args): Promise<{ dropped: string[]; sent: string[] }> {
-  const dropped: string[] = []
-  let attempt = { ...args }
-  for (;;) {
+  const tries = [[], ['sound'], ['style'], ['sound', 'style']].filter(drop => drop.every(key => key in args))
+  let refusal: unknown
+  for (const drop of tries) {
+    const attempt = Object.fromEntries(Object.entries(args).filter(([key]) => !drop.includes(key)))
+    if (Object.keys(attempt).length === 0) return { dropped: drop, sent: [] }
     try {
       await $.theme.set(attempt as ThemeSetArgs)
-      return { dropped, sent: Object.keys(attempt) }
+      return { dropped: drop, sent: Object.keys(attempt) }
     } catch (error) {
-      const next = 'sound' in attempt ? 'sound' : 'style' in attempt ? 'style' : undefined
-      if (next === undefined) throw error
-      const { [next]: _gone, ...rest } = attempt
-      attempt = rest
-      dropped.push(next)
-      if (Object.keys(attempt).length === 0) return { dropped, sent: [] }
+      refusal = error
     }
   }
+  throw refusal
 }
+
+/** What the app took of ours, by value: an attribute rides along in another mod's call only at this value. */
+const fingerprint = (value: unknown): string => JSON.stringify(value)
+// Colours come from makeColors and the scheme is light or dark: the app takes these as they are.
+const ALWAYS_SAFE = ['colors', 'overrideColorScheme']
 
 /**
  * Applies a look (null: ours removed) under the coexistence rules. Never calls $.theme.set from a
@@ -81,8 +84,12 @@ export async function applyLook($: EngineInterface, look: Look | null, opts: { f
   if (Object.keys(args).length === 0) await $.theme.clear()
   const { dropped, sent } = Object.keys(args).length === 0 ? { dropped: [], sent: [] } : await setWithFallback($, args)
   await update($, pendingAtom, () => false)
-  // Ours that the app took: sent, and not overridden by theirs.
-  const accepted = Object.keys(ours.args).filter(key => sent.includes(key) && args[key] === ours.args[key])
+  // Ours that the app took, by value: sent, and not overridden by theirs.
+  const accepted = Object.fromEntries(
+    Object.keys(ours.args)
+      .filter(key => sent.includes(key) && args[key] === ours.args[key])
+      .map(key => [key, fingerprint(ours.args[key])]),
+  )
   return { applied: true, dropped, accepted }
 }
 
@@ -107,11 +114,13 @@ export async function applyAndSave($: EngineInterface, look: Look | null, opts: 
   const kept = look === null ? null : (Object.fromEntries(Object.entries(look).filter(([key]) => !result.dropped.includes(key))) as Look)
   await saveLook($, kept)
   await $.store.set('verified', result.accepted)
-  await update($, verifiedAtom, () => result.accepted)
   return result
 }
 
-const verifiedOf = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter((k): k is string => typeof k === 'string') : [])
+const verifiedOf = (raw: unknown): Record<string, string> =>
+  typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+    ? Object.fromEntries(Object.entries(raw).filter((pair): pair is [string, string] => typeof pair[1] === 'string'))
+    : {}
 
 /** Which attributes another mod controls now, for /customize and the look tool. */
 export const controlledBy = (others: Others): { attr: string; plugin: string }[] =>
@@ -126,8 +135,12 @@ export function registerTheme(on: On): void {
     await update($, othersAtom, () => ({ plugin: by, args: theirs }))
     const ours = ourArgs(loadLook(await $.store.get('look')))
     if ('error' in ours) return next(e)
+    // Only what cannot make the app refuse their call: our colours, and anything else of ours the app
+    // already took at exactly this value. A pending sound, style or background never rides along.
     const verified = verifiedOf(await $.store.get('verified'))
-    const safe = Object.fromEntries(Object.entries(ours.args).filter(([key]) => verified.includes(key)))
+    const safe = Object.fromEntries(
+      Object.entries(ours.args).filter(([key, value]) => ALWAYS_SAFE.includes(key) || verified[key] === fingerprint(value)),
+    )
     return next({ ...safe, ...theirs } as ThemeSetArgs)
   }).catch(($, e, next) => next(e))
 
@@ -147,5 +160,8 @@ export function registerTheme(on: On): void {
 export async function startTheme($: EngineInterface): Promise<void> {
   const look = loadLook(await $.store.get('look'))
   const others = await read($, othersAtom)
-  if (look !== null && !hasScene(others?.args)) await applyAndSave($, look)
+  if (look === null) return
+  // Their scene stands: our colours already rode along in their call; the rest waits for Apply now.
+  if (hasScene(others?.args)) await update($, pendingAtom, () => true)
+  else await applyAndSave($, look)
 }

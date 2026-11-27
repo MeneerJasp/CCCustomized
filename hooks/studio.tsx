@@ -14,6 +14,7 @@ import {
   openStudio,
   readStudio,
   refKey,
+  refName,
   removeMine,
   saveDraft,
   setDraft,
@@ -170,8 +171,7 @@ export function registerStudio(on: On): void {
     const rows = await read($, rowsAtom)
     if (rows.open !== id) {
       const folded = currentRef(await read($, lookAtom))
-      const { mine: saved } = await readStudio($)
-      const name = folded === null ? "the app's own" : (filterThemes({ query: '', tab: 'all', family: null, favourites: [], recent: [], mine: saved }).find(i => refKey(i.ref) === refKey(folded))?.name ?? (folded.kind === 'seed' ? `From ${folded.seed}` : "the app's own"))
+      const name = folded === null ? "the app's own" : refName(folded, (await readStudio($)).mine)
       return (
         <Box flexDirection="row" justifyContent="space-between" borderStyle="round" paddingX={1}>
           <Text dimColor>
@@ -204,10 +204,16 @@ export function registerStudio(on: On): void {
     const grid: Item[][] = []
     for (let i = 0; i < items.length; i += across) grid.push(items.slice(i, i + across))
 
+    // Room inside one card for its label: the card's share of the width, less its border, padding and gap.
+    const cardColumns = Math.floor((e.viewport?.columns ?? 100) / across) - 6
     const card = (item: Item) => {
       const isApplied = currentKey === refKey(item.ref)
       const accent = item.colors.roles?.accent
-      const familyLabel = item.family === 'mine' ? 'mine' : FAMILY_NAMES[item.family].toLowerCase()
+      const family = item.family === 'mine' ? 'mine' : FAMILY_NAMES[item.family].toLowerCase()
+      // A theme made for one mode says so: applying it changes the app's light or dark.
+      const tag = item.colors.only === 'dark' ? 'dark only' : item.colors.only === 'light' ? 'light only' : family
+      // ✓, the name, the tag and the star: the tag gives way first when the card is too narrow.
+      const familyLabel = item.name.length + tag.length + 6 <= cardColumns ? tag : ''
       return (
         <Box
           key={`card:${item.key}`}
@@ -237,7 +243,7 @@ export function registerStudio(on: On): void {
       )
     }
 
-    const appliedName = current === null ? null : (filterThemes({ query: '', tab: 'all', family: null, favourites, recent, mine }).find(i => refKey(i.ref) === currentKey)?.name ?? (current.kind === 'seed' ? `From ${current.seed}` : null))
+    const appliedName = current === null ? null : refName(current, mine)
     const empty = query.trim() !== '' ? `No theme matches "${query.trim()}".` : EMPTY[tab]
 
     return (

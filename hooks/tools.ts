@@ -7,7 +7,7 @@ import { EXAMPLE_BLOCKS, EXAMPLE_LOOKS } from './examples'
 import { PLACES, validateLayout } from './layout'
 import { loadLook, mergeLook, validateLook } from './look'
 import { FAMILIES, FAMILY_NAMES, THEMES } from './library'
-import { applyRef, lookFor, readStudio } from './studio-state'
+import { applyRef, changeLook, lookFor, readStudio } from './studio-state'
 import { SCENES } from './scenes'
 import { applyAndSave, applyLook, type ApplyResult, controlledBy } from './theme'
 
@@ -126,17 +126,17 @@ export function registerTools(on: On): void {
         const merged = input.merge === false || base === null ? given.value : mergeLook(base, given.value)
         const checked = validateLook(merged)
         if (!checked.ok) return refuse(`look.${checked.error}`)
-        const result = await applyAndSave($, checked.value)
+        const result = await changeLook($, checked.value)
         if ('error' in result) return refuse(result.error)
         return answer(say(result, 'Applied.'))
       }
       case 'reset': {
-        const result = await applyAndSave($, null, { force: input.force === true })
+        const result = await changeLook($, null, { force: input.force === true })
         if ('error' in result) return refuse(result.error)
         return answer(say(result, 'Your look is removed.'))
       }
       case 'apply_now': {
-        const result = await applyLook($, loadLook(await $.store.get('look')), { force: true })
+        const result = await changeLook($, loadLook(await $.store.get('look')), { force: true })
         if ('error' in result) return refuse(result.error)
         return answer(say(result, 'Applied now.'))
       }

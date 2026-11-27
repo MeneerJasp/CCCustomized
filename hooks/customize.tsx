@@ -8,7 +8,8 @@ import { DASHBOARD } from './layout'
 import { loadLook, validateLook } from './look'
 import { SCENE_ALT, SCENES } from './scenes'
 import { setStrip } from './strip'
-import { type ApplyResult, applyAndSave, applyLook } from './theme'
+import { changeLook } from './studio-state'
+import type { ApplyResult } from './theme'
 
 // The studio's "More" row: background, font and text size pickers, Apply now, Edit layout, Reset, and the
 // blocks list. Each gets a proper editor of its own later; until then they stay here, working.
@@ -88,17 +89,17 @@ async function pick($: EngineInterface, change: (look: Look) => Look): Promise<v
     return
   }
   const isEmpty = Object.keys(checked.value).length === 1
-  const result = await applyAndSave($, isEmpty ? null : checked.value)
+  const result = await changeLook($, isEmpty ? null : checked.value)
   await update($, noticeAtom, () => describe(result, 'Applied.'))
 }
 
 async function applyNow($: EngineInterface): Promise<void> {
-  const result = await applyLook($, loadLook(await $.store.get('look')), { force: true })
+  const result = await changeLook($, loadLook(await $.store.get('look')), { force: true })
   await update($, noticeAtom, () => describe(result, 'Applied now.'))
 }
 
 async function resetLook($: EngineInterface): Promise<void> {
-  const result = await applyAndSave($, null)
+  const result = await changeLook($, null)
   await update($, noticeAtom, () => describe(result, 'Your look is removed.'))
 }
 

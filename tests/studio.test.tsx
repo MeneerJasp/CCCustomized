@@ -340,3 +340,80 @@ test('From a colour and More open and close with a button', async ($, on) => {
   expect(await ui.find({ key: 'draft' })).toBeUndefined()
   await ui.unmount()
 })
+
+// ── Review fixes (Task 12) ───────────────────────────────────────────────────────────────────────
+
+// Important 4: Undo steps back through every change, not only theme picks.
+test('undo after a font change returns to the look just before it', async ($, on) => {
+  const { stored } = world(on, { look: { v: 1, preset: 'ocean' } })
+  await start($)
+  const ui = await openStudio($, { full: true })
+  await ui.press({ key: 'apply:fjord' })
+  await ui.select({ key: 'font', value: 'serif' })
+  await ui.press({ key: 'undo' })
+  expect(stored.look).toEqual({ v: 1, preset: 'fjord' })
+  expect(await ui.find({ text: /Back to Fjord/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('undo after Reset brings the theme back', async ($, on) => {
+  const { stored } = world(on, { look: { v: 1, preset: 'ocean' } })
+  await start($)
+  const ui = await openStudio($, { full: true })
+  await ui.press({ key: 'apply:ember' })
+  await ui.press({ key: 'reset' })
+  await ui.press({ key: 'undo' })
+  expect(presetOf(stored)).toBe('ember')
+  await ui.unmount()
+})
+
+test('a dark-only theme says so on its card', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openStudio($, { full: true })
+  expect((await ui.find({ key: 'apply:phosphor' }))?.text).toContain('dark only')
+  await ui.unmount()
+})
+
+test('an empty colour box asks for a colour', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openStudio($, { full: true })
+  await ui.input({ key: 'draft', text: '   ' })
+  expect(await ui.find({ text: /Type a colour first/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('duplicate stored entries show once', async () => {
+  const data: Record<string, unknown> = {
+    favourites: ['fjord', 'fjord'],
+    recent: ['library:fjord', 'library:fjord'],
+    mine: [{ id: 'a', name: 'One', seed: '#d6336c' }, { id: 'b', name: 'Two', seed: '#d6336c' }],
+  }
+  const fake = { store: { get: async (key: string) => data[key] } } as never
+  const got = await readStudio(fake)
+  expect(got.favourites).toEqual(['fjord'])
+  expect(got.recent).toHaveLength(1)
+  expect(got.mine).toHaveLength(1)
+})
+
+test('a full Mine says so instead of dropping the oldest', async ($, on) => {
+  const mine = Array.from({ length: 50 }, (_, i) => ({ id: `mine-${String(i).padStart(6, '0')}`, name: `M${i}`, seed: `#${String(i).padStart(6, '0')}` }))
+  const { stored } = world(on, { mine })
+  await start($)
+  const ui = await openStudio($, { full: true })
+  await ui.input({ key: 'draft', text: '#d6336c', kind: 'change' })
+  await ui.press({ key: 'draft-save' })
+  expect(await ui.find({ text: /Mine is full/ })).toBeDefined()
+  expect((stored.mine as unknown[]).length).toBe(50)
+  expect((stored.mine as { id: string }[])[0]?.id).toBe('mine-000000')
+  await ui.unmount()
+})
+
+test('a card too narrow for its family leaves the family out rather than clipping', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openStudio($, { full: true, columns: 80 })
+  expect((await ui.find({ key: 'apply:contrast' }))?.text).not.toContain('high contrast')
+  await ui.unmount()
+})

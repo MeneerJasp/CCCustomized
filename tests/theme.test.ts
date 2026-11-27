@@ -62,13 +62,13 @@ test('their set fills gaps with ours, and theirs wins', WITH_OTHER, async ($, on
 })
 
 test('their set is merged even before our session start ran', WITH_OTHER, async ($, on) => {
-  const seen = engine(on, { look: OURS, verified: ['colors', 'style'] })
+  const seen = engine(on, { look: OURS })
   await otherSet($, { backdrop: { color: '#000000' } })
   expect(seen.at(-1)).toMatchObject({ by: 'other-mod', args: { backdrop: { color: '#000000' }, colors: { label: 'Ours' } } })
 })
 
 test('their scene is never re-sent by us: our session start then sets nothing', WITH_OTHER, async ($, on) => {
-  const seen = engine(on, { look: OURS, verified: ['colors', 'style'] })
+  const seen = engine(on, { look: OURS })
   await otherSet($, { backdrop: { scene: 'lagoon' } })
   await start($)
   expect(seen).toHaveLength(1)
@@ -138,15 +138,59 @@ test('a sound the app refuses is not stored, and their next set still succeeds',
   })
   await begin($)
   expect((stored.look as Look).sound).toBeUndefined()
-  expect(stored.verified).toEqual(expect.arrayContaining(['colors', 'style']))
-  expect(stored.verified).not.toContain('sound')
+  expect(Object.keys(stored.verified as object).sort()).toEqual(['colors', 'style'])
   await otherSet($, { backdrop: { color: '#000000' } })
   expect(seen.at(-1)).toMatchObject({ by: 'other-mod', args: { backdrop: { color: '#000000' }, colors: { label: 'Ours' } } })
   expect(seen.at(-1)?.args?.sound).toBeUndefined()
 })
 
-test('before the app ever accepted ours, their set passes through unchanged', WITH_OTHER, async ($, on) => {
+test('before the app ever accepted ours, their set gets our colours but not our style', WITH_OTHER, async ($, on) => {
   const seen = engine(on, { look: OURS })
   await otherSet($, { backdrop: { color: '#000000' } })
-  expect(seen).toEqual([{ op: 'set', by: 'other-mod', args: { backdrop: { color: '#000000' } } }])
+  expect(seen[0]).toMatchObject({ by: 'other-mod', args: { backdrop: { color: '#000000' }, colors: { label: 'Ours' } } })
+  expect(seen[0]?.args?.style).toBeUndefined()
+})
+
+// ── Review fixes (Task 12) ───────────────────────────────────────────────────────────────────────
+
+// Important 1: a pending style the app never accepted must not ride along in their call.
+test('a pending style the app would refuse never rides along in their set', WITH_OTHER, async ($, on) => {
+  const { seen } = world(on, { look: OURS }, {
+    refuse: args => ((args.style as { Text?: { fontSize?: number } } | undefined)?.Text?.fontSize === 20 ? 'style: refused' : undefined),
+  })
+  await begin($)
+  await otherSet($, { backdrop: { scene: 'lagoon' } })
+  await $.tool.call({ tool: 'mcp__cccustomized__look', action: 'set', look: { v: 1, style: { Text: { fontSize: 20 } } } } as never)
+  await otherSet($, { backdrop: { scene: 'lagoon' } })
+  expect(seen.at(-1)).toMatchObject({ by: 'other-mod', args: { backdrop: { scene: 'lagoon' }, colors: { label: 'Ours' } } })
+  expect((seen.at(-1)?.args?.style as { Text?: { fontSize?: number } } | undefined)?.Text?.fontSize).not.toBe(20)
+})
+
+// Important 2: with a scene mod first, our colours still show, and the change waits as pending.
+test('their scene before our first start: our colours ride along and our look waits as pending', WITH_OTHER, async ($, on) => {
+  const { seen } = world(on, { look: OURS })
+  await otherSet($, { backdrop: { scene: 'lagoon' } })
+  await begin($)
+  expect(seen[0]).toMatchObject({ by: 'other-mod', args: { colors: { label: 'Ours' } } })
+  const got = JSON.parse(String(((await $.tool.call({ tool: 'mcp__cccustomized__look', action: 'get' } as never)) as { result: string }).result))
+  expect(got.pending).toBe(true)
+})
+
+test('apply now records what the app accepted, so their next set keeps our look', WITH_OTHER, async ($, on) => {
+  const { seen } = world(on, { look: OURS })
+  await otherSet($, { backdrop: { scene: 'lagoon' } })
+  await begin($)
+  await $.tool.call({ tool: 'mcp__cccustomized__look', action: 'apply_now' } as never)
+  await otherSet($, { backdrop: { scene: 'lagoon' } })
+  expect(seen.at(-1)).toMatchObject({ by: 'other-mod', args: { colors: { label: 'Ours' }, style: { Text: { fontSize: 16 } } } })
+})
+
+// Important 3: a refused style must not take a good sound with it.
+test('a refused style is dropped alone: the sound stays', async ($, on) => {
+  // A valid sound (the API's own example): the app checks sounds itself before anything else sees them.
+  const sound = { ambience: { layers: [{ wave: 'pink', drone: true, gain: 0.3 }] } }
+  const { stored } = world(on, { look: { ...OURS, sound } }, { refuse: args => ('style' in args ? 'style: refused' : undefined) })
+  await begin($)
+  expect((stored.look as Look).sound).toEqual(sound)
+  expect((stored.look as Look).style).toBeUndefined()
 })

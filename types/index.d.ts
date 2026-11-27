@@ -109,7 +109,6 @@ declare module 'claude-code' {
       editing: boolean
       selected: string | null
       notice: string | null
-      verified: string[]
       undo: Shaped<(Look | null)[]>
       query: string
       tab: StudioTab

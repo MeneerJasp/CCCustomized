@@ -52,13 +52,15 @@ const mineOf = (raw: unknown): MineEntry[] =>
 
 /** Favourites, recent and Mine from the store, with anything that no longer resolves left out. Never throws. */
 export async function readStudio($: EngineInterface): Promise<{ favourites: string[]; recent: ThemeRef[]; mine: MineEntry[] }> {
-  const mine = mineOf(await $.store.get('mine'))
+  // Hand-edited or repeated entries show once.
+  const mine = mineOf(await $.store.get('mine')).filter((m, i, all) => all.findIndex(o => o.seed === m.seed) === i)
   const favRaw = await $.store.get('favourites')
   const favourites = Array.isArray(favRaw)
-    ? favRaw.filter((id): id is string => typeof id === 'string' && (themeById(id) !== undefined || mine.some(m => m.id === id)))
+    ? [...new Set(favRaw.filter((id): id is string => typeof id === 'string' && (themeById(id) !== undefined || mine.some(m => m.id === id))))]
     : []
   const recentRaw = await $.store.get('recent')
-  const recent = Array.isArray(recentRaw) ? recentRaw.map(refOf).filter((r): r is ThemeRef => r !== null) : []
+  const refs = Array.isArray(recentRaw) ? recentRaw.map(refOf).filter((r): r is ThemeRef => r !== null) : []
+  const recent = refs.filter((r, i) => refs.findIndex(o => refKey(o) === refKey(r)) === i)
   return { favourites, recent, mine }
 }
 
@@ -93,12 +95,26 @@ async function note($: EngineInterface, text: string): Promise<void> {
 }
 
 /** Applies and stores a look; the app refusing it, or failing, changes nothing. */
-async function tryApply($: EngineInterface, look: Look | null): Promise<ApplyResult> {
+async function tryApply($: EngineInterface, look: Look | null, opts: { force?: boolean } = {}): Promise<ApplyResult> {
   try {
-    return await applyAndSave($, look)
+    return await applyAndSave($, look, opts)
   } catch (error) {
     return { applied: false, error: error instanceof Error ? error.message : String(error) }
   }
+}
+
+/** Any change to the look (a theme, a font, a reset, Apply now, Claude's): the look before it goes on the undo stack. */
+export async function changeLook($: EngineInterface, look: Look | null, opts: { force?: boolean } = {}): Promise<ApplyResult> {
+  const before = loadLook(await $.store.get('look'))
+  const result = await tryApply($, look, opts)
+  if (!('error' in result)) await update($, undoAtom, stack => [...stack, before].slice(-MAX_UNDO))
+  return result
+}
+
+/** What a look shows, in words: its theme's name, or the app's own. */
+async function lookName($: EngineInterface, look: Look | null): Promise<string> {
+  const ref = currentRef(look)
+  return ref === null ? "the app's own look" : refName(ref, (await readStudio($)).mine)
 }
 
 /** Applies a theme to the whole app: the look before it goes on the undo stack, the theme to the front of recent. */
@@ -106,10 +122,9 @@ export async function applyRef($: EngineInterface, ref: ThemeRef): Promise<Apply
   const before = loadLook(await $.store.get('look'))
   const { mine, recent } = await readStudio($)
   const name = refName(ref, mine)
-  const result = await tryApply($, lookFor(before, ref))
+  const result = await changeLook($, lookFor(before, ref))
   await note($, say(result, name))
   if ('error' in result) return result
-  await update($, undoAtom, stack => [...stack, before].slice(-MAX_UNDO))
   const keys = [refKey(ref), ...recent.map(refKey).filter(key => key !== refKey(ref))].slice(0, MAX_RECENT)
   await $.store.set('recent', keys)
   return result
@@ -128,7 +143,7 @@ export async function undoLook($: EngineInterface): Promise<void> {
     return
   }
   await update($, undoAtom, s => s.slice(0, -1))
-  await note($, 'Undone')
+  await note($, `Back to ${await lookName($, stack.at(-1) ?? null)}`)
 }
 
 export async function toggleFavourite($: EngineInterface, id: string): Promise<void> {
@@ -142,8 +157,12 @@ export async function saveMine($: EngineInterface, seed: string, name?: string):
     await note($, `${seed} is already in Mine`)
     return
   }
+  if (mine.length >= MAX_MINE) {
+    await note($, `Mine is full (${MAX_MINE}): remove one first.`)
+    return
+  }
   const entry: MineEntry = { id: mineId(seed), name: name?.trim().slice(0, 40) || `From ${seed}`, seed }
-  await $.store.set('mine', [...mine, entry].slice(-MAX_MINE))
+  await $.store.set('mine', [...mine, entry])
   await note($, `Saved ${entry.name} to Mine`)
 }
 
@@ -165,22 +184,24 @@ export async function surprise($: EngineInterface): Promise<void> {
 /** The typed colour, applied as a whole theme; a word that is not a colour says so. */
 export async function applyDraft($: EngineInterface, text: string): Promise<void> {
   await update($, draftAtom, () => text)
-  const seed = parseColor(text)
-  if (seed === null) {
-    await note($, `"${text.trim()}" is not a colour. Try #d6336c, or a name like teal.`)
-    return
-  }
-  await applyRef($, { kind: 'seed', seed })
+  const seed = await colourOrSay($, text)
+  if (seed !== null) await applyRef($, { kind: 'seed', seed })
 }
 
 export async function saveDraft($: EngineInterface): Promise<void> {
-  const text = await read($, draftAtom)
-  const seed = parseColor(text)
-  if (seed === null) {
-    await note($, `"${text.trim()}" is not a colour. Try #d6336c, or a name like teal.`)
-    return
+  const seed = await colourOrSay($, await read($, draftAtom))
+  if (seed !== null) await saveMine($, seed)
+}
+
+/** The typed colour, or null after saying what is wrong with it. */
+async function colourOrSay($: EngineInterface, text: string): Promise<string | null> {
+  if (text.trim() === '') {
+    await note($, 'Type a colour first, like #d6336c or teal.')
+    return null
   }
-  await saveMine($, seed)
+  const seed = parseColor(text)
+  if (seed === null) await note($, `"${text.trim()}" is not a colour. Try #d6336c, or a name like teal.`)
+  return seed
 }
 
 export async function setDraft($: EngineInterface, text: string): Promise<void> {
