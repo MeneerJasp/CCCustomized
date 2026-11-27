@@ -98,6 +98,7 @@ declare module 'claude-code' {
       projectData: Record<string, BlockData>
       others: Others
       editing: boolean
+      selected: string | null
       pending: boolean
     }
   }

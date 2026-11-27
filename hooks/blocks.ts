@@ -2,7 +2,7 @@ import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { Block, BlockData, BlockLayoutKind, Layout, Place, Source } from '../types'
-import { DEFAULT_LAYOUT, validateLayout } from './layout'
+import { applyLayoutAction, DEFAULT_LAYOUT, validateLayout } from './layout'
 import { err, ok, type Result } from './result'
 import { syncClock } from './sources'
 import { refreshStatus } from './status'
@@ -165,6 +165,14 @@ async function saveLayout($: EngineInterface, layout: Layout): Promise<void> {
   await $.store.set('layout', layout)
   await update($, layoutAtom, () => layout)
   await refreshStatus($)
+}
+
+/** Applies one layout edit (a press or a drag) and saves it. */
+export async function changeLayout($: EngineInterface, action: unknown): Promise<Result<Layout>> {
+  const blocks = loadBlocks(await $.store.get('blocks'))
+  const changed = applyLayoutAction(validateLayout(await $.store.get('layout'), blocks), action, blocks)
+  if (changed.ok) await saveLayout($, changed.value)
+  return changed
 }
 
 /** Puts a block in a place. */

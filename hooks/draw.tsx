@@ -2,16 +2,16 @@ import { atom, read } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import type { Block, BlockData, Layout, Place, SourceValues } from '../types'
+import { editView, setEditing } from './edit'
 import { blockSummary, dataFor } from './format'
-import { DEFAULT_LAYOUT } from './layout'
-
-export const DASHBOARD = 'cccustomized-dashboard'
-export const FLOAT = 'cccustomized-float'
+import { clampFree, DASHBOARD, DEFAULT_LAYOUT, defaultFree, FLOAT } from './layout'
 
 const blocksAtom = atom({ plugin: 'cccustomized', key: 'blocks' } as const, [] as Block[], { shape: 'blocks-1' })
 const layoutAtom = atom({ plugin: 'cccustomized', key: 'layout' } as const, DEFAULT_LAYOUT, { shape: 'layout-1' })
 const valuesAtom = atom({ plugin: 'cccustomized', key: 'values' } as const, { tools: 0, clock: 0 } as SourceValues)
 const projectDataAtom = atom({ plugin: 'cccustomized', key: 'projectData' } as const, {} as Record<string, BlockData>)
+const editingAtom = atom({ plugin: 'cccustomized', key: 'editing' } as const, false)
+const selectedAtom = atom({ plugin: 'cccustomized', key: 'selected' } as const, null as string | null)
 
 // The surface's element table, as $.ui.resolve hands it out.
 type El = Record<string, (props: Record<string, unknown>, ...children: unknown[]) => unknown>
@@ -67,6 +67,20 @@ export function BlockLine({ el, block, view }: { el: El; block: Block; view: Vie
 export function Arranged({ el, blocks, view, columns }: { el: El; blocks: Block[]; view: View; columns: number }) {
   const { Box } = el as Record<string, any>
   const arrangement = view.layout.arrangement
+  if (arrangement === 'free') {
+    // Free: each block at its own cell offset, kept inside the pane's width so none lands off-screen.
+    const spots = blocks.map((block, i) => clampFree(view.layout.free[block.id] ?? defaultFree(i), columns, 500))
+    const height = Math.max(4, ...spots.map(p => p.y + 5))
+    return (
+      <Box position="relative" height={height}>
+        {blocks.map((block, i) => (
+          <Box key={`free-${block.id}`} position="absolute" top={spots[i].y} left={spots[i].x} width={spots[i].w}>
+            <BlockView el={el} block={block} view={view} width="100%" />
+          </Box>
+        ))}
+      </Box>
+    )
+  }
   if (arrangement === 'list') {
     return <Box flexDirection="column">{blocks.map(block => <BlockLine el={el} block={block} view={view} />)}</Box>
   }
@@ -101,22 +115,43 @@ export async function startDraw($: EngineInterface): Promise<void> {
 }
 
 export function registerDraw(on: On): void {
-  for (const [id, place] of [[DASHBOARD, 'dashboard'], [FLOAT, 'float']] as const) {
-    on('ui.render', { component: 'Pane', requestId: id }, async ($, e) => {
-      const el = $.ui.resolve(e) as unknown as El
-      const { Box, Text } = el as Record<string, any>
-      const view = await readView($)
-      const blocks = placed(view, place)
-      if (e.props.placement === 'widget') {
-        return <Box flexDirection="column">{blocks.slice(0, 3).map(block => <BlockLine el={el} block={block} view={view} />)}</Box>
-      }
-      return (
-        <Box flexDirection="column">
-          {blocks.length === 0 ? <Text dimColor>{EMPTY_HINT}</Text> : <Arranged el={el} blocks={blocks} view={view} columns={e.props.bodyColumns} />}
-        </Box>
-      )
-    })
-  }
+  on('ui.render', { component: 'Pane', requestId: DASHBOARD }, async ($, e) => {
+    const el = $.ui.resolve(e) as unknown as El
+    const { Box, Text, Button } = el as Record<string, any>
+    const view = await readView($)
+    const blocks = placed(view, 'dashboard')
+    if (e.props.placement === 'widget') {
+      return <Box flexDirection="column">{blocks.slice(0, 3).map(block => <BlockLine el={el} block={block} view={view} />)}</Box>
+    }
+    if (await read($, editingAtom)) {
+      return editView($, el, view.blocks, view.layout, await read($, selectedAtom))
+    }
+    return (
+      <Box flexDirection="column">
+        {view.blocks.length > 0 && <Button key="edit" label="Edit layout" plain onPress={() => setEditing($, true)} />}
+        {blocks.length === 0 ? (
+          <Text dimColor>{view.blocks.length === 0 ? EMPTY_HINT : 'Every block is placed somewhere else. Edit layout brings one here.'}</Text>
+        ) : (
+          <Arranged el={el} blocks={blocks} view={view} columns={e.props.bodyColumns} />
+        )}
+      </Box>
+    )
+  })
+
+  on('ui.render', { component: 'Pane', requestId: FLOAT }, async ($, e) => {
+    const el = $.ui.resolve(e) as unknown as El
+    const { Box, Text } = el as Record<string, any>
+    const view = await readView($)
+    const blocks = placed(view, 'float')
+    if (e.props.placement === 'widget') {
+      return <Box flexDirection="column">{blocks.map(block => <BlockLine el={el} block={block} view={view} />)}</Box>
+    }
+    return (
+      <Box flexDirection="column">
+        {blocks.length === 0 ? <Text dimColor>No blocks here yet.</Text> : <Arranged el={el} blocks={blocks} view={view} columns={e.props.bodyColumns} />}
+      </Box>
+    )
+  })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)

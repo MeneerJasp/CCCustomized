@@ -1,4 +1,5 @@
 import type { Arrangement, Block, FreePos, Layout, Place, Size } from '../types'
+import { err, ok, type Result } from './result'
 
 export const PLACES: readonly Place[] = ['dashboard', 'float', 'band', 'status']
 export const ARRANGEMENTS: readonly Arrangement[] = ['col1', 'col2', 'col3', 'list', 'free']
@@ -35,4 +36,57 @@ export function validateLayout(raw: unknown, blocks: Block[]): Layout {
     if (isFree(frees[id])) layout.free[id] = { x: frees[id].x, y: frees[id].y, w: frees[id].w }
   }
   return layout
+}
+
+export const DASHBOARD = 'cccustomized-dashboard'
+export const FLOAT = 'cccustomized-float'
+
+/** Where a block sits in Free before it was ever moved: stacked down the left. */
+export const defaultFree = (index: number): FreePos => ({ x: 0, y: index * 4, w: 24 })
+
+/** A Free position kept inside a pane of `columns` × `rows` cells, at least 10 wide. */
+export function clampFree(pos: FreePos, columns: number, rows: number): FreePos {
+  const w = Math.max(1, Math.min(Math.max(pos.w, 10), columns))
+  return { x: Math.max(0, Math.min(pos.x, columns - w)), y: Math.max(0, Math.min(pos.y, rows - 3)), w }
+}
+
+const isIndex = (n: unknown, max: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= max
+
+/** One edit to the layout, from a press or a drag: checked against the blocks there are. */
+export function applyLayoutAction(layout: Layout, action: unknown, blocks: Block[]): Result<Layout> {
+  const a = record(action) as Partial<Record<string, unknown>>
+  const next: Layout = JSON.parse(JSON.stringify(layout))
+  const known = (id: unknown): id is string => typeof id === 'string' && blocks.some(b => b.id === id)
+  switch (a.kind) {
+    case 'arrange':
+      if (!ARRANGEMENTS.includes(a.arrangement as Arrangement)) return err(`arrangement: one of ${ARRANGEMENTS.join(', ')}`)
+      next.arrangement = a.arrangement as Arrangement
+      return ok(next)
+    case 'place':
+      if (!known(a.id)) return err('id: no such block')
+      if (!PLACES.includes(a.place as Place)) return err(`place: one of ${PLACES.join(', ')}`)
+      next.place[a.id] = a.place as Place
+      return ok(next)
+    case 'size':
+      if (!known(a.id)) return err('id: no such block')
+      if (!SIZES.includes(a.size as Size)) return err(`size: one of ${SIZES.join(', ')}`)
+      next.size[a.id] = a.size as Size
+      return ok(next)
+    case 'move': {
+      if (!known(a.id)) return err('id: no such block')
+      if (!isIndex(a.x, 500) || !isIndex(a.y, 500)) return err('x, y: whole numbers 0–500')
+      next.free[a.id] = { x: a.x, y: a.y, w: next.free[a.id]?.w ?? 24 }
+      return ok(next)
+    }
+    case 'reorder': {
+      if (!known(a.id)) return err('id: no such block')
+      if (!isIndex(a.index, next.order.length - 1)) return err('index: a position in the order')
+      const rest = next.order.filter(id => id !== a.id)
+      rest.splice(a.index, 0, a.id)
+      next.order = rest
+      return ok(next)
+    }
+    default:
+      return err('kind: one of arrange, place, size, move, reorder')
+  }
 }
