@@ -99,3 +99,5 @@ The look is applied once when a session starts and once when you change it. Bloc
 claude plugin test .
 claude plugin validate .
 ```
+
+How blocks should look (layout, colours, type sizes, states) is in [`STYLE.md`](STYLE.md).
