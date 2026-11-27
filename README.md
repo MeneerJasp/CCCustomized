@@ -26,12 +26,16 @@ There is nothing else to set up. The first time Claude uses one of the plugin's 
 ## Use
 
 - **Ask Claude.** "Use the Fjord theme", "make a theme from teal", "give me the aurora background", "add a block with my weekly usage in the status line", "put my open PRs for this repo in the dashboard".
-- **`/customize`** opens the Theme studio:
-  - a gallery of cards, each a small picture of the app in that theme. Press one and the whole app changes at once; **Undo** steps back (up to 20 changes).
-  - **Search** by name or family, tabs for **All**, **★ Favourites**, **Recent** and **Mine**, and family chips.
+- **`/customize`** opens the Theme studio as its own block in the conversation:
+  - a gallery of cards, each a small picture of the app in that theme. Click anywhere on a card and the whole app changes at once. The theme in use has a ✓ and a frame in its colour.
+  - **App default**, the first card, takes the theme's colours off and keeps your background, font and size.
+  - **Undo** steps back (up to 20 changes). **Surprise me** picks a theme you haven't used lately.
+  - The first two rows show until **Show all 34**. **Search** by name or family, tabs for **All**, **★ Favourites**, **Recent** and **Mine**, and family chips.
   - **From a colour:** type a colour, see a preview, then **Make theme** or **Save to Mine**.
-  - **Surprise me** picks a theme you haven't used lately.
-  - **More**, at the bottom: background, font, text size, Reset look and Edit layout.
+  - **More**: background, font, text size, the theme strip, Reset look and Edit layout.
+  - **Done** folds the studio to one line, and **Open themes** opens it again. A new `/customize` folds the old one and opens a fresh one at the end of the conversation.
+  - On the terminal, VS Code and the phone app, cards show colour blocks instead of pictures, and you press a theme's name to apply it.
+- **The theme strip**, above the message box: your current theme (✓), then favourites, recent themes and the rest, as many as fit. **‹ ›** page through them and a chip applies its theme (Undo works for it too). **All themes** puts `/customize` in the message box: press Enter to open the studio. **✕** hides the strip, and **More → Theme strip** in the studio brings it back.
 - **`/dashboard`** shows or hides the dashboard.
 - **Edit layout** (on the dashboard) shows every place and what's in it. Select a block, then press a place, or drag it (desktop and terminal). Arrangements are 1, 2 or 3 columns, List, or Free. Each block can be small, medium or wide, kept per project, or removed.
 
