@@ -2,8 +2,8 @@ import { exp, floor, fract, length, normalize, picture, pointers, scene, shader,
 
 // Rippling tide. Slow bands of light drift across the water and it sways; every few seconds a drop falls somewhere
 // and sends out one ring, so it stays alive while the pointer is still. The pointer pushes a wake and a press sends
-// a ring (seen live: the pointer arrives, over the app too, though only after the next message once the mod
-// reloads). The app frosts its panels over the backdrop, so every part is sized to show through that. One ring at a
+// a ring (seen live: the pointer arrives, over the app too, but not while the app shows a question box under a
+// reply). The app frosts its panels over the backdrop, so every part is sized to show through that. One ring at a
 // time and slow light bands, so nothing flashes. Light and dark follow the tide drawing under it.
 
 const random = (n: number): number => fract(sin(n * 91.73) * 43758.5453)
