@@ -125,6 +125,10 @@ declare module 'claude-code' {
       pending: boolean
       studioView: StudioView
       bgGroup: BgGroup | 'mine' | null
+      /** Which style each block draws in (the context card has three), by block id. */
+      blockStyles: Record<string, number>
+      /** The context window's percent after each reply, newest last, the last 12. */
+      contextHistory: number[]
     }
   }
 }

@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, SessionMessage, Timer } from 'claude-code'
 
 import type { SourceValues } from '../types'
+import { pushHistory } from './context-card'
 import { refreshStatus } from './status'
 
 // The built-in block sources. Nothing here polls: values refresh at session start and at the end of
@@ -9,6 +10,8 @@ import { refreshStatus } from './status'
 const valuesAtom = atom({ plugin: 'cccustomized', key: 'values' } as const, { tools: 0, clock: 0 } as SourceValues)
 // Where the tool count last read the transcript up to (a row's uuid), so each turn reads only its new rows.
 const seenUpToAtom = atom({ plugin: 'cccustomized', key: 'seenUpTo' } as const, null as string | null)
+// The context percent after each refresh, for the context card's trend and estimate.
+const historyAtom = atom({ plugin: 'cccustomized', key: 'contextHistory' } as const, [] as number[])
 
 const attempt = async <T>(get: () => Promise<T>): Promise<T | undefined> => {
   try {
@@ -57,6 +60,8 @@ export async function refreshSources($: EngineInterface): Promise<void> {
   const prev = await read($, valuesAtom)
   const fresh = await readSources($, prev.tools)
   await update($, valuesAtom, () => fresh)
+  const percent = fresh.context?.percent
+  if (percent !== undefined) await update($, historyAtom, history => pushHistory(history, percent))
   await refreshStatus($)
 }
 

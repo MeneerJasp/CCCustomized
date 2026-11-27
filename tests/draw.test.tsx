@@ -32,7 +32,9 @@ test('each layout kind draws its content on every surface', async ($, on) => {
     expect(await ui.find({ text: /Write tests/ })).toBeDefined()
     expect(await ui.find({ text: /Build/ })).toBeDefined()
     expect((await ui.find({ type: 'Markdown' }))?.props).toMatchObject({ text: expect.stringContaining('**this**') })
-    expect(await ui.find({ text: /^42%$/ })).toBeDefined()
+    // The context block is a picture where the surface draws one, a number where it does not.
+    if (surface === 'terminal') expect(await ui.find({ text: /^42%$/ })).toBeDefined()
+    else expect(String((await ui.find({ type: 'Svg' }))?.props.alt)).toContain('42%')
     await ui.unmount()
   }
 })

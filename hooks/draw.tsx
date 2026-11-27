@@ -1,7 +1,8 @@
-import { atom, read } from 'claude-code'
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import type { Block, BlockData, Layout, Place, SourceValues } from '../types'
+import { contextAlt, contextCardSvg, STYLES } from './context-card'
 import { editView, setEditing } from './edit'
 import { blockSummary, dataFor } from './format'
 import { clampFree, DASHBOARD, DEFAULT_LAYOUT, defaultFree, FLOAT, stackFree } from './layout'
@@ -13,10 +14,21 @@ const valuesAtom = atom({ plugin: 'cccustomized', key: 'values' } as const, { to
 const projectDataAtom = atom({ plugin: 'cccustomized', key: 'projectData' } as const, {} as Record<string, BlockData>)
 const editingAtom = atom({ plugin: 'cccustomized', key: 'editing' } as const, false)
 const selectedAtom = atom({ plugin: 'cccustomized', key: 'selected' } as const, null as string | null)
+const stylesAtom = atom({ plugin: 'cccustomized', key: 'blockStyles' } as const, {} as Record<string, number>)
+const historyAtom = atom({ plugin: 'cccustomized', key: 'contextHistory' } as const, [] as number[])
 
 // The surface's element table, as $.ui.resolve hands it out.
 type El = Record<string, (props: Record<string, unknown>, ...children: unknown[]) => unknown>
-type View = { blocks: Block[]; layout: Layout; values: SourceValues; projectData: Record<string, BlockData> }
+type View = {
+  blocks: Block[]
+  layout: Layout
+  values: SourceValues
+  projectData: Record<string, BlockData>
+  styles: Record<string, number>
+  history: number[]
+}
+/** Moves a block to its next style: the hook hands this down, so the press can reach the session's state. */
+type Cycle = (id: string) => unknown
 
 /** The blocks in one place, in the layout's order. */
 export const placed = (view: View, place: Place): Block[] => {
@@ -28,9 +40,39 @@ export const placed = (view: View, place: Place): Block[] => {
 
 const COLUMNS = { col1: 1, col2: 2, col3: 3, list: 1, free: 1 } as const
 
-/** One block, full size. The same tree on every surface: Box, Text, Progress and Markdown. */
-export function BlockView({ el, block, view, width }: { el: El; block: Block; view: View; width: string }) {
+/** Moves a block to its next style and remembers it across sessions. */
+async function cycleStyle($: EngineInterface, id: string): Promise<void> {
+  await update($, stylesAtom, styles => ({ ...styles, [id]: ((styles[id] ?? 0) + 1) % STYLES }))
+  await $.store.set('blockStyles', await read($, stylesAtom))
+}
+
+/**
+ * The context block where the surface draws pictures: a card in one of three styles (ring; bar and trend; ring,
+ * trend and estimate), with a small button that shuffles through them.
+ */
+function ContextCard({ el, block, view, width, onCycle }: { el: El; block: Block; view: View; width: string; onCycle?: Cycle }) {
+  const { Box, Text, Button, Svg } = el as Record<string, any>
+  const style = view.styles[block.id] ?? 0
+  const now = view.values.context ?? { window: 200_000 }
+  return (
+    <Box key={`block-${block.id}`} flexDirection="column" borderStyle="round" paddingX={1} width={width}>
+      <Box flexDirection="row" justifyContent="space-between">
+        <Text dimColor wrap="truncate-end">
+          {block.title}
+        </Text>
+        {onCycle && <Button key={`style:${block.id}`} label={`Style ${style + 1}/${STYLES}`} plain dimColor onPress={() => onCycle(block.id)} />}
+      </Box>
+      <Svg source={contextCardSvg(style, now, view.history)} alt={contextAlt(now, view.history)} />
+    </Box>
+  )
+}
+
+/** One block, full size. The same tree on every surface: Box, Text, Progress and Markdown; the context card where pictures draw. */
+export function BlockView({ el, block, view, width, onCycle, pictures }: { el: El; block: Block; view: View; width: string; onCycle?: Cycle; pictures?: boolean }) {
   const { Box, Text, Progress, Markdown } = el as Record<string, any>
+  if (block.source === 'context' && pictures) {
+    return <ContextCard el={el} block={block} view={view} width={width} onCycle={onCycle} />
+  }
   const data = dataFor(block, view.projectData)
   const s = blockSummary(block, view.values, data)
   const body = (() => {
@@ -65,7 +107,7 @@ export function BlockLine({ el, block, view }: { el: El; block: Block; view: Vie
 }
 
 /** The blocks of a place, arranged as the layout says and fitted to the columns there are. */
-export function Arranged({ el, blocks, view, columns }: { el: El; blocks: Block[]; view: View; columns: number }) {
+export function Arranged({ el, blocks, view, columns, onCycle, pictures }: { el: El; blocks: Block[]; view: View; columns: number; onCycle?: Cycle; pictures?: boolean }) {
   const { Box } = el as Record<string, any>
   const arrangement = view.layout.arrangement
   if (arrangement === 'free') {
@@ -76,7 +118,7 @@ export function Arranged({ el, blocks, view, columns }: { el: El; blocks: Block[
       <Box position="relative" height={height}>
         {blocks.map((block, i) => (
           <Box key={`free-${block.id}`} position="absolute" top={spots[i]?.y ?? 0} left={spots[i]?.x ?? 0} width={spots[i]?.w ?? columns}>
-            <BlockView el={el} block={block} view={view} width="100%" />
+            <BlockView el={el} block={block} view={view} width="100%" onCycle={onCycle} pictures={pictures} />
           </Box>
         ))}
       </Box>
@@ -91,7 +133,7 @@ export function Arranged({ el, blocks, view, columns }: { el: El; blocks: Block[
   return (
     <Box flexDirection="row" flexWrap="wrap">
       {blocks.map(block => (
-        <BlockView el={el} block={block} view={view} width={view.layout.size[block.id] === 'Wide' || fit === 1 ? '100%' : share} />
+        <BlockView el={el} block={block} view={view} width={view.layout.size[block.id] === 'Wide' || fit === 1 ? '100%' : share} onCycle={onCycle} pictures={pictures} />
       ))}
     </Box>
   )
@@ -103,6 +145,8 @@ async function readView($: EngineInterface): Promise<View> {
     layout: await read($, layoutAtom),
     values: await read($, valuesAtom),
     projectData: await read($, projectDataAtom),
+    styles: await read($, stylesAtom),
+    history: await read($, historyAtom),
   }
 }
 
@@ -133,7 +177,7 @@ export function registerDraw(on: On): void {
         {blocks.length === 0 ? (
           <Text dimColor>{view.blocks.length === 0 ? EMPTY_HINT : 'Every block is placed somewhere else. Edit layout brings one here.'}</Text>
         ) : (
-          <Arranged el={el} blocks={blocks} view={view} columns={e.props.bodyColumns} />
+          <Arranged el={el} blocks={blocks} view={view} columns={e.props.bodyColumns} onCycle={(id: string) => cycleStyle($, id)} pictures={e.surface !== 'terminal'} />
         )}
       </Box>
     )
@@ -149,7 +193,7 @@ export function registerDraw(on: On): void {
     }
     return (
       <Box flexDirection="column">
-        {blocks.length === 0 ? <Text dimColor>No blocks here yet.</Text> : <Arranged el={el} blocks={blocks} view={view} columns={e.props.bodyColumns} />}
+        {blocks.length === 0 ? <Text dimColor>No blocks here yet.</Text> : <Arranged el={el} blocks={blocks} view={view} columns={e.props.bodyColumns} onCycle={(id: string) => cycleStyle($, id)} pictures={e.surface !== 'terminal'} />}
       </Box>
     )
   })
