@@ -1,4 +1,4 @@
-import { abs, buffer, cos, dot, dt, exp, first, floor, fract, length, max, min, mix, mod, normalize, picture, pointers, pow, px, scene, shader, shapes, sin, size, smoothstep, sqrt, step, table, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { abs, buffer, cos, dot, dt, exp, first, floor, fract, length, max, min, mix, mod, normalize, picture, pointers, pow, px, scene, shader, shapes, sin, size, smoothstep, sqrt, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
 import type { Buffer, Pixel } from 'claude-code/shader'
 
 // Spider lilies: a field of red spider lilies at night, drawn whole from math. Each bloom is a crown of florets whose
@@ -44,26 +44,29 @@ const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
 })
 
 // Where each bloom stands: x from its edge (in u, the height or less on a narrow window), y up the window, size.
-// Rows 0 to 4 the front row, 5 to 9 the back; bloom b's row is b mod 10 halved, its side b mod 2.
-const SLOTS = table([
-  [0.24, 0.73, 0.76],
-  [0.125, 0.42, 0.84],
-  [0.18, 0.63, 0.88],
-  [0.305, 0.52, 0.92],
-  [0.068, 0.55, 1],
-  [0.35, 0.7, 0.5],
-  [0.15, 0.8, 0.52],
-  [0.032, 0.7, 0.6],
-  [0.262, 0.62, 0.56],
-  [0.09, 0.85, 0.48],
-])
+// Rows 0 to 4 the front row, 5 to 9 the back; bloom b's row is b mod 10 halved, its side b mod 2. Picked by
+// arithmetic rather than a table: no other shader here uses a table, and with one the app showed only the still
+// drawing, which it does when a shader fails.
+function slot(i: number): vec3 {
+  let s = vec3(0.24, 0.73, 0.76)
+  s = vec3(mix(s, vec3(0.125, 0.42, 0.84), step(0.5, i)))
+  s = vec3(mix(s, vec3(0.18, 0.63, 0.88), step(1.5, i)))
+  s = vec3(mix(s, vec3(0.305, 0.52, 0.92), step(2.5, i)))
+  s = vec3(mix(s, vec3(0.068, 0.55, 1), step(3.5, i)))
+  s = vec3(mix(s, vec3(0.35, 0.7, 0.5), step(4.5, i)))
+  s = vec3(mix(s, vec3(0.15, 0.8, 0.52), step(5.5, i)))
+  s = vec3(mix(s, vec3(0.032, 0.7, 0.6), step(6.5, i)))
+  s = vec3(mix(s, vec3(0.262, 0.62, 0.56), step(7.5, i)))
+  s = vec3(mix(s, vec3(0.09, 0.85, 0.48), step(8.5, i)))
+  return s
+}
 
 /** Bloom `b` at rest: xy its head (points), z its petal length (points), w its own number. 0-9 front, 10-19 back. */
 function rest(b: number): vec4 {
   const behind = step(9.5, b)
   const k = b - 10 * behind
   const side = mod(k, 2)
-  const s = SLOTS.at(floor(k * 0.5) + 5 * behind)
+  const s = slot(floor(k * 0.5) + 5 * behind)
   const h = random(b * 7.31 + 1)
   const u = min(size.y, 0.62 * size.x)
   const x = (s.x + 0.025 * (h - 0.5) * side) * u
