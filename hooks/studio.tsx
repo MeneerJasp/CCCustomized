@@ -4,6 +4,7 @@ import type { EngineInterface, On } from 'claude-code'
 
 import type { Block, Family, Look, LookColors, MineEntry, Others, StudioTab, StudioView, ThemeRef } from '../types'
 import { backgroundsView } from './backgrounds'
+import { looksView } from './looks'
 import { cover } from './cover'
 import { applyNow, ATTR_NAMES, moreRow } from './customize'
 import { FAMILIES, FAMILY_NAMES, THEMES, themeById, themeColors } from './library'
@@ -299,11 +300,10 @@ export function registerStudio(on: On): void {
     const empty = query.trim() !== '' ? `No theme matches "${query.trim()}".` : EMPTY[tab]
     const view = await read($, viewAtom)
     const isPending = await read($, pendingAtom)
+    const galleryOpts = { canDraw, across, width, cardColumns, showAll: open.all, look, accent: frameAccent }
     const bg =
-      view === 'backgrounds'
-        ? await backgroundsView($, el, { canDraw, across, width, cardColumns, showAll: open.all, look, accent: frameAccent })
-        : null
-    const title = bg ? 'Backgrounds' : 'Themes'
+      view === 'backgrounds' ? await backgroundsView($, el, galleryOpts) : view === 'looks' ? await looksView($, el, galleryOpts) : null
+    const title = view === 'looks' ? 'Looks' : bg ? 'Backgrounds' : 'Themes'
     const words = bg ? bg.subtitle : subtitle
 
     return (
@@ -319,10 +319,18 @@ export function registerStudio(on: On): void {
           </Box>
         )}
         <Box flexDirection="row" gap={1}>
+          <Button key="view:looks" label="Looks" variant={view === 'looks' ? 'primary' : 'secondary'} onPress={() => setView($, 'looks')} />
           <Button key="view:themes" label="Themes" variant={bg ? 'secondary' : 'primary'} onPress={() => setView($, 'themes')} />
-          <Button key="view:backgrounds" label="Backgrounds" variant={bg ? 'primary' : 'secondary'} onPress={() => setView($, 'backgrounds')} />
+          <Button key="view:backgrounds" label="Backgrounds" variant={view === 'backgrounds' ? 'primary' : 'secondary'} onPress={() => setView($, 'backgrounds')} />
         </Box>
-        <Text dimColor>{notice ?? (bg ? 'Press a background: it shows behind the whole app.' : 'Press a theme: it applies to the whole app at once.')}</Text>
+        <Text dimColor>
+          {notice ??
+            (view === 'looks'
+              ? 'Press a look: theme, background, type and sound change together. Turn sound on with the speaker in the title bar.'
+              : bg
+                ? 'Press a background: it shows behind the whole app.'
+                : 'Press a theme: it applies to the whole app at once.')}
+        </Text>
         {owners.length > 0 && (
           <Text dimColor>
             {owners.map(o => `${ATTR_NAMES[o.attr] ?? o.attr} set by ${o.plugin}`).join(' · ')}. Yours fills in the rest.
