@@ -282,9 +282,9 @@ const near: Buffer = buffer({ filter: 'mipmap' })
 const far: Buffer = buffer({ scale: 0.5 })
 
 const farStems = shapes({ count: 28, instances: 10, cover: 0.05, draw: 'strip', into: far, blend: 'over', clear: true }, (vertex, i) => stem(vertex, i, 10, 2), s => stemPaint(s.a, s.b))
-const farHeads = shapes({ count: 28, instances: 980, cover: 0.2, draw: 'strip', into: far, blend: 'over' }, (vertex, i) => head(vertex, i, 10, 2), s => petal(s.a, s.b))
+const farHeads = shapes({ count: 28, instances: 980, cover: 0.6, draw: 'strip', into: far, blend: 'over' }, (vertex, i) => head(vertex, i, 10, 2), s => petal(s.a, s.b))
 const nearStems = shapes({ count: 28, instances: 10, cover: 0.06, draw: 'strip', into: near, blend: 'over', clear: true }, (vertex, i) => stem(vertex, i, 0, px), s => stemPaint(s.a, s.b))
-const nearHeads = shapes({ count: 28, instances: 980, cover: 0.25, draw: 'strip', into: near, blend: 'over' }, (vertex, i) => head(vertex, i, 0, px), s => petal(s.a, s.b))
+const nearHeads = shapes({ count: 28, instances: 980, cover: 1.5, draw: 'strip', into: near, blend: 'over' }, (vertex, i) => head(vertex, i, 0, px), s => petal(s.a, s.b))
 
 // A coarse field, a texel every dozen points: xy how far the pointer and a press blow the falling petals aside
 // (screen heights), z the crimson mist behind the clusters, breathing slowly, w the vignette.
