@@ -12,6 +12,7 @@ const valuesAtom = atom({ plugin: 'cccustomized', key: 'values' } as const, { to
 const seenUpToAtom = atom({ plugin: 'cccustomized', key: 'seenUpTo' } as const, null as string | null)
 // The context percent after each refresh, for the context card's trend and estimate.
 const historyAtom = atom({ plugin: 'cccustomized', key: 'contextHistory' } as const, [] as number[])
+const busyAtom = atom({ plugin: 'cccustomized', key: 'busy' } as const, 0)
 
 const attempt = async <T>(get: () => Promise<T>): Promise<T | undefined> => {
   try {
@@ -104,9 +105,16 @@ export async function startSources($: EngineInterface): Promise<void> {
 }
 
 export function registerSources(on: On): void {
+  // While Claude works on one of this session's turns (not a subagent's), Live backgrounds liven.
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) await update($, busyAtom, () => 1)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     if (e.agentId !== undefined) return done
+    await update($, busyAtom, () => 0)
     // The transcript is read only while some block shows tool calls, and then only the new rows.
     if (await hasToolsBlock($)) {
       const counted = await countToolUses($, await read($, seenUpToAtom))

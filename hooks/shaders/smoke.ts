@@ -8,9 +8,10 @@ import type { Buffer } from 'claude-code/shader'
 // and peels off in eddies behind it; a press breathes out a puff of air and smoke that shoves the smoke around it
 // away. The smoke itself is carried on a finer grid and lit from the top left. Shader space is y up. Quality:
 // Medium two plumes and flat smoke, High three plumes, lit, Ultra high stronger swirls. Slow and soft, so nothing
-// flashes; over the light version the smoke is a darker grey.
+// flashes; over the light version the smoke is a darker grey. While Claude works (busy) the plumes pour out half again
+// as much smoke and blow it up half again as fast.
 
-const v = values({ q: [0, 4] })
+const v = values({ q: [0, 4], busy: [0, 1] })
 
 // The air's grid is 1 texel to 8 points, and works in texels and seconds.
 const AIR = 0.125
@@ -22,7 +23,7 @@ const step_ = (): number => min(dt, 0.05)
 function plume(k: number): vec3 {
   const x = 0.22 + 0.28 * k + 0.025 * sin(time * 0.23 + k * 2.1) + 0.012 * sin(time * 0.71 + k * 4.3)
   const strength = 0.75 + 0.25 * sin(time * 0.31 + k * 1.7)
-  return vec3(x * size.x, 14, strength * step(k + 0.5, 2 + step(2.5, v.q)))
+  return vec3(x * size.x, 14, strength * (1 + 0.5 * v.busy) * step(k + 0.5, 2 + step(2.5, v.q)))
 }
 
 /** How far `at` is from the segment from `a` to `b`. */
@@ -65,7 +66,7 @@ const moved: Buffer = buffer({ scale: AIR, float: 32 }, p => {
     const src = vec3(plume(k))
     const d = vec2(at - vec2(src.xy))
     const g = exp(-dot(d, d) / (2 * 22 * 22)) * src.z
-    vel = vec2(mix(vel, vec2(4 * sin(time * 1.3 + k * 2.4), 16), min(g * h * 8, 1)))
+    vel = vec2(mix(vel, vec2(4 * sin(time * 1.3 + k * 2.4), 16 * (1 + 0.5 * v.busy)), min(g * h * 8, 1)))
   }
   // The pointer drags the air along its path, as a hand through smoke.
   for (const q of pointers) {

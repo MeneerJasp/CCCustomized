@@ -7,10 +7,11 @@ import type { Buffer } from 'claude-code/shader'
 // a dull red, then dies and is born again below. Moving the pointer fans the air, so the sparks near it are blown
 // along; a press throws a burst of sparks out from that spot. Each spark is drawn as the short streak it makes in
 // a blink, with a soft glow, over heat that shimmers at the foot. Quality: Medium 140 sparks, High 220, Ultra
-// high 320. Sparks are small and none blinks fast, so nothing flashes.
+// high 320. Sparks are small and none blinks fast, so nothing flashes. While Claude works (busy) half as many sparks
+// again fade in, and they burn hotter and rise faster over a brighter fire.
 
-const v = values({ q: [0, 4] })
-const COUNT = 320
+const v = values({ q: [0, 4], busy: [0, 1] })
+const COUNT = 480
 
 function random(n: number): number {
   return fract(sin(mod(n, 9973) * 91.73) * 43758.5453)
@@ -42,7 +43,7 @@ const sparks: Buffer = buffer({ size: [COUNT, 2], float: 32 }, p => {
     span = 3 + 4 * fract(h * 5.1)
     age = first ? span * fract(h * 9.7) : 0
     pos = vec2(size.x * (fract(h * 3.3) * 1.2 - 0.1), -12 + (first ? size.y * fract(h * 9.7) * 0.8 : 0))
-    vel = vec2((fract(h * 7.9) - 0.5) * 60, 70 + 120 * fract(h * 2.3))
+    vel = vec2((fract(h * 7.9) - 0.5) * 60, (70 + 120 * fract(h * 2.3)) * (1 + 0.4 * v.busy))
   }
   // A press throws one spark in six out from where it landed.
   for (const q of pointers) {
@@ -56,7 +57,7 @@ const sparks: Buffer = buffer({ size: [COUNT, 2], float: 32 }, p => {
   }
   const heat = 1 - clamp(age / max(span, 0.1), 0, 1)
   // The hot air lifts it less as it cools; eddies tumble it; the air slows it.
-  let push = vec2(sin(pos.y * 0.013 + time * 1.1 + h * 40) * 55, sin(pos.x * 0.011 - time * 0.9 + h * 70) * 35 + 45 * heat)
+  let push = vec2(sin(pos.y * 0.013 + time * 1.1 + h * 40) * 55, sin(pos.x * 0.011 - time * 0.9 + h * 70) * 35 + 45 * heat * (1 + 0.8 * v.busy))
   for (const q of pointers) {
     const there = 1 - step(0.001, q.gone)
     const path = vec2(q.at - q.was)
@@ -79,6 +80,13 @@ function ember(heat: number): vec3 {
 const streaks: Buffer = buffer({})
 const glow: Buffer = buffer({ scale: 0.25 })
 
+/** How much spark `i` shows: the first 140 at Medium, 220 at High, 320 at Ultra high, and while busy half as many
+ * again fade in. */
+function shownOf(i: number): number {
+  const count = 140 + 80 * step(2.5, v.q) + 100 * step(3.5, v.q)
+  return mix(v.busy, 1, 1 - step(count, i)) * (1 - step(count * 1.5, i))
+}
+
 /** What a spark shows now: rgb its colour and brightness, a its heat. */
 function look(i: number): vec4 {
   const life = sparks.at(vec2(i, 1))
@@ -86,14 +94,14 @@ function look(i: number): vec4 {
   const h = random(i * 13.7 + life.z * 7.31)
   const flicker = 0.75 + 0.25 * sin(time * (2 + 3 * fract(h * 11.3)) + h * 50)
   // It fades in over its first moments and out as it burns out.
-  const shown = smoothstep(0, 0.15, life.x) * smoothstep(0, 0.25, heat) * flicker
-  return vec4(vec3(ember(heat) * shown), heat)
+  const shown = smoothstep(0, 0.15, life.x) * smoothstep(0, 0.25, heat) * flicker * shownOf(i)
+  // While busy they burn hotter.
+  return vec4(vec3(ember(min(heat + 0.2 * v.busy, 1)) * shown), heat)
 }
 
 const lines = shapes(
   { count: 4, instances: COUNT, cover: 0.08, draw: 'strip', into: streaks, blend: 'add', clear: true },
   (vertex, i) => {
-    const count = 140 + 80 * step(2.5, v.q) + 100 * step(3.5, v.q)
     const s = sparks.at(vec2(i, 0))
     const vel = vec2(s.zw)
     const fast = max(length(vel), 0.001)
@@ -106,7 +114,7 @@ const lines = shapes(
     const end = step(1.5, vertex)
     const across = 1 - 2 * mod(vertex, 2)
     const spot = vec2(vec2(s.xy) + dir * mix(width, -back, end) + side * (across * width))
-    return { at: vec2(spot / size * 2 - 1), a: vec4(tone.rgb, across), b: vec4(end, 0, 0, 0), hide: i >= count }
+    return { at: vec2(spot / size * 2 - 1), a: vec4(tone.rgb, across), b: vec4(end, 0, 0, 0), hide: shownOf(i) < 0.001 }
   },
   s => {
     const fade = 1 - s.a.w * s.a.w
@@ -118,9 +126,8 @@ const lines = shapes(
 const halos = shapes(
   { count: 1, instances: COUNT, cover: 0.4, draw: 'points', into: glow, blend: 'add', clear: true },
   (vertex, i) => {
-    const count = 140 + 80 * step(2.5, v.q) + 100 * step(3.5, v.q)
     const tone = vec4(look(i))
-    return { at: vec2(vec2(sparks.at(vec2(i, 0)).xy) / size * 2 - 1), size: 14, a: vec4(tone.rgb, 0), hide: i >= count }
+    return { at: vec2(vec2(sparks.at(vec2(i, 0)).xy) / size * 2 - 1), size: 14, a: vec4(tone.rgb, 0), hide: shownOf(i) < 0.001 }
   },
   s => {
     const r = length(vec2(s.coord - 0.5)) * 2
@@ -148,7 +155,7 @@ export default shader({
       const c = scene.sample(vec2(p.uv + wave))
       const light = vec3(vec3(streaks.sample(p.uv).rgb) + vec3(glow.sample(p.uv).rgb))
       const fire = vec3(1, 0.42, 0.12)
-      return vec4(vec3(c.rgb + light + fire * (heat * heat * 0.12)), 1)
+      return vec4(vec3(c.rgb + light + fire * (heat * heat * 0.12 * (1 + 0.5 * v.busy))), 1)
     }),
   ],
 })

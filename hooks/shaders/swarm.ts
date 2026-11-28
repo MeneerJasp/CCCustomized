@@ -6,16 +6,17 @@ import type { Buffer } from 'claude-code/shader'
 // out of each other's way. A fast sweep of the pointer scares the ones near it off; a press scatters them all and
 // they dim for a moment, startled, then drift back. Each glows in slow blinks, with a soft halo that lights the
 // grass, and at Ultra high leaves a faint trail. A blink lasts over half a second and comes every few, so nothing
-// flashes. Quality: Medium 16 flies, High 28, Ultra high 40 with trails.
+// flashes. Quality: Medium 16 flies, High 28, Ultra high 40 with trails. While Claude works (busy) the flies fly 1.6
+// times as fast, glow brighter and blink twice as often.
 
-const v = values({ q: [0, 4] })
+const v = values({ q: [0, 4], busy: [0, 1] })
 const COUNT = 40
 
 function random(n: number): number {
   return fract(sin(n * 91.73) * 43758.5453)
 }
 
-// Where the swarm gathers, in points.
+// xy: where the swarm gathers, in points; z: the extra seconds busy has added, so the flies speed up without jumping.
 const home: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
   let target = vec2(vec2(0.5 + 0.25 * sin(time * 0.07), 0.5 + 0.18 * cos(time * 0.05)) * size)
   for (const q of pointers) {
@@ -23,7 +24,7 @@ const home: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
   }
   const last = home.at(vec2(0))
   const from = first ? target : vec2(last.xy)
-  return vec4(vec2(mix(from, target, 1 - exp(-dt * 0.9))), 0, 1)
+  return vec4(vec2(mix(from, target, 1 - exp(-dt * 0.9))), (first ? 0 : last.z) + dt * v.busy * 0.6, 1)
 })
 
 // One texel a fly: xy where it is, zw how fast it goes, in points.
@@ -40,10 +41,11 @@ const flies: Buffer = buffer({ size: [COUNT, 1], float: 32 }, p => {
   }
   const k = min(dt, 0.05)
   const count = 16 + 12 * step(2.5, v.q) + 12 * step(3.5, v.q)
+  const t = time + home.at(vec2(0)).z
   // Where it wants to be: its own slow loop around the swarm, wobbling.
-  const turn = time * (0.15 + 0.25 * fract(h * 5.7)) * (step(0.5, fract(h * 9.1)) * 2 - 1) + 6.28 * h
+  const turn = t * (0.15 + 0.25 * fract(h * 5.7)) * (step(0.5, fract(h * 9.1)) * 2 - 1) + 6.28 * h
   const reach = 50 + 130 * fract(h * 3.3)
-  const want = vec2(centre + vec2(cos(turn), sin(turn) * 0.7) * reach + vec2(sin(time * 0.7 + i * 1.3), sin(time * 0.9 + i * 2.1)) * 25)
+  const want = vec2(centre + vec2(cos(turn), sin(turn) * 0.7) * reach + vec2(sin(t * 0.7 + i * 1.3), sin(t * 0.9 + i * 2.1)) * 25)
   let pull = vec2(vec2(want - pos) * 1.2 - vel * 1.1)
   // Keeping out of each other's way.
   for (const j of range(COUNT)) {
@@ -62,7 +64,7 @@ const flies: Buffer = buffer({ size: [COUNT, 1], float: 32 }, p => {
     vel = vec2(vel + away * (420 * exp(-dd / (2 * 240 * 240)) * q.down * (1 - step(0.0001, q.age))))
   }
   // A firefly's flutter.
-  pull = vec2(pull + vec2(sin(time * 3.1 + i * 7.3), sin(time * 2.7 + i * 3.9)) * 40)
+  pull = vec2(pull + vec2(sin(t * 3.1 + i * 7.3), sin(t * 2.7 + i * 3.9)) * 40)
   vel = vec2(vel + pull * k)
   return vec4(vec2(pos + vel * k), vel)
 })
@@ -72,13 +74,15 @@ function glowOf(i: number, at: vec2): number {
   const h = random(i + 1)
   const period = 2.5 + 2.5 * fract(h * 13.3)
   const phase = fract(time / period + h)
-  const blink = 0.3 + 0.7 * exp(-((phase - 0.5) * (phase - 0.5)) * period * period * 9)
+  // While busy, a second blink comes halfway between, as long as the first.
+  const other = fract(phase + 0.5) - 0.5
+  const blink = 0.3 + 0.7 * (exp(-((phase - 0.5) * (phase - 0.5)) * period * period * 9) + exp(-(other * other) * period * period * 9) * v.busy)
   let calm = 1
   for (const q of pointers) {
     const d = vec2(at - q.at)
     calm = calm * (1 - 0.8 * exp(-dot(d, d) / (2 * 260 * 260)) * q.down * (1 - smoothstep(0.2, 1.4, q.age)))
   }
-  return blink * calm
+  return blink * calm * (1 + 0.3 * v.busy)
 }
 
 // The flies, sharp, fading behind them at Ultra high; and their halos, on a grid four times coarser.

@@ -7,9 +7,12 @@ import type { Buffer } from 'claude-code/shader'
 // a disc and pushes the ink around it outward without losing any, so rings form, as real marbling drops do. The
 // strokes slowly relax and the drops slowly fade, so the tray heals in a minute or so. Quality: Medium one fold,
 // High two, Ultra high two with finer veins. Slow, so nothing flashes; over the light version the colours are
-// pastel.
+// pastel. While Claude works (busy) the marble folds and flows 1.7 times as fast and its inks glow a little brighter.
 
-const v = values({ q: [0, 4] })
+const v = values({ q: [0, 4], busy: [0, 1] })
+
+// x: the extra seconds busy has added, so the marble speeds up without jumping.
+const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => vec4((first ? 0 : clock.at(vec2(0)).x) + dt * v.busy * 0.7, 0, 0, 1))
 
 function hash(p: vec2): number {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
@@ -60,7 +63,7 @@ function source(here: vec2): vec2 {
 /** The base pattern where the ink came from (`at`, in points): folded noise, 0 to 1. */
 function pattern(at: vec2): number {
   const st = vec2(at / size.y)
-  const t = time * 0.035
+  const t = (time + clock.at(vec2(0)).x) * 0.035
   let fold = vec2(fbm(vec2(st * 1.6 + vec2(t, -t))), fbm(vec2(st * 1.6 + vec2(5.2 - t, 1.3))))
   if (v.q > 2.5) fold = vec2(fbm(vec2(st * 1.6 + fold * 2 + vec2(t * 1.3, 2.1))), fbm(vec2(st * 1.6 + fold * 2 + vec2(3.1, -t))))
   return fbm(vec2(st * 1.4 + fold * 2.6))
@@ -116,20 +119,21 @@ const mode: Buffer = buffer({ size: [1, 1] }, () => {
 export default shader({
   fps: 30,
   passes: [
+    clock,
     flow,
     drops,
     mode,
     picture(p => {
       const light = mode.at(vec2(0)).x
       const f = flow.sample(p.uv).z
-      const t = time * 0.035
+      const t = (time + clock.at(vec2(0)).x) * 0.035
       // Thin veins of the dark ground run where the folds crowd together.
       const fine = 18 + 10 * step(3.5, v.q)
       const vein = smoothstep(0.9, 1, sin(f * fine + t * 6))
       const ground = vec3(mix(vec3(0.03, 0.07, 0.1), vec3(0.96, 0.97, 0.98), light))
       const ink = drops.sample(p.uv)
       const dropped = smoothstep(0.42, 0.58, ink.a) * min(ink.a * 2, 1)
-      const colour = vec3(mix(vec3(inkColour(fract(f * 1.3 + t * 0.5))), vec3(ink.rgb), dropped))
+      const colour = vec3(vec3(mix(vec3(inkColour(fract(f * 1.3 + t * 0.5))), vec3(ink.rgb), dropped)) * (1 + 0.15 * v.busy))
       return vec4(vec3(mix(vec3(mix(colour, vec3(1), 0.55 * light)), ground, vein * 0.75 * (1 - dropped))), 1)
     }),
   ],

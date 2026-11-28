@@ -1,4 +1,4 @@
-import { buffer, dot, dt, exp, first, floor, length, max, min, mix, picture, pointers, range, scene, shader, size, smoothstep, sqrt, step, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { buffer, dot, dt, exp, first, floor, length, max, min, mix, picture, pointers, range, scene, shader, sin, size, smoothstep, sqrt, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
 import type { Buffer } from 'claude-code/shader'
 
 // Magnetic dots: a grid of dots drawn crisp here, each on a spring to its place and to its four neighbours, kept
@@ -6,9 +6,10 @@ import type { Buffer } from 'claude-code/shader'
 // in toward it, swell and light up, and spring back when it leaves. A press knocks the dots around it outward and
 // the knock runs through the grid as a wave, from spring to spring, and dies away. The ground is the drawing's
 // own sky, with its dots taken out. Quality: Medium the dots alone, High they swell and light up as they move,
-// Ultra high they glow. The grid's quickest sway is under three a second, so nothing flashes.
+// Ultra high they glow. The grid's quickest sway is under three a second, so nothing flashes. While Claude works
+// (busy) a slow swell runs through the grid, and the dots brighten a little.
 
-const v = values({ q: [0, 4] })
+const v = values({ q: [0, 4], busy: [0, 1] })
 const GAP = 30
 const COLS = 96
 const ROWS = 64
@@ -49,6 +50,8 @@ const dots: Buffer = buffer({ size: [COLS, ROWS], float: 32 }, p => {
   )
   // Its own spring, its neighbours' springs, and the drag that settles it.
   let force = vec2(pull * -14 + (around - pull * 4) * 40 - vel * 1.6)
+  // While busy, a slow swell runs through the grid, a few points each way.
+  force = vec2(force + vec2(sin(p.cell.y * 0.35 + time * 1.3), sin(p.cell.x * 0.3 - time * 1.1)) * (55 * v.busy))
   const at = vec2(vec2(origin() + (p.cell + 0.5) * GAP) + pull)
   for (const q of pointers) {
     const there = 1 - step(0.001, q.gone)
@@ -87,7 +90,7 @@ export default shader({
         const r = 3.2 + 2.4 * stirred
         const solid = 1 - smoothstep(r - p.px * 0.6, r + p.px * 0.6, d)
         const halo = exp(-max(d - r, 0) * 0.35) * stirred * 0.35 * step(3.5, v.q) * (1 - solid)
-        const tone = vec3(mix(base, hot, stirred))
+        const tone = vec3(mix(base, hot, max(stirred, 0.25 * v.busy)))
         colour = vec3(mix(colour, tone, max(solid * 0.85, halo)))
       }
       return vec4(colour, 1)

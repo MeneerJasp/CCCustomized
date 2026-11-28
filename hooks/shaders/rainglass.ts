@@ -6,9 +6,10 @@ import type { Buffer } from 'claude-code/shader'
 // does. Drops slide down in stick-and-slip surges along wandering paths, each a little lens that shows the lights
 // behind it upside down, and leave a clear trail of tiny droplets that dries and mists over behind them. Shader
 // space is y up, so sliding down is y going down. Quality: Medium two sizes of drops, High three, Ultra high adds
-// beads of condensation in the mist. Nothing swings light to dark quickly, so nothing flashes.
+// beads of condensation in the mist. Nothing swings light to dark quickly, so nothing flashes. While Claude works
+// (busy) the rain is heavier: drops fade into nearly every column, not seven in ten.
 
-const v = values({ q: [0, 4] })
+const v = values({ q: [0, 4], busy: [0, 1] })
 
 function hash(p: vec2): number {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
@@ -30,7 +31,9 @@ function drops(at: vec2, w: number, r: number, speed: number, seed: number): vec
   const c = floor(at.x / w)
   // One lookup, spread into the numbers a drop needs.
   const h = hash(vec2(c, seed))
-  const has = step(0.3, fract(h * 23.17))
+  const odds = fract(h * 23.17)
+  // Seven columns in ten have a drop; while busy, most of the rest fade one in too.
+  const has = mix(step(0.3, odds), step(0.05, odds), v.busy)
   const span = size.y + 160
   // Drops stick, then slip: twelve surges a trip, each from a pause.
   const g = ((time * speed * (0.6 + 0.8 * fract(h * 13.7))) / span + fract(h * 7.31)) * 12

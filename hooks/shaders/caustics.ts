@@ -1,10 +1,15 @@
-import { abs, cos, exp, length, normalize, picture, pointers, pow, range, scene, shader, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { abs, buffer, cos, dt, exp, first, length, normalize, picture, pointers, pow, range, scene, shader, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import type { Buffer } from 'claude-code/shader'
 
 // Pool: bright caustic lines dance across the tiles, the water wobbles them, and a press sends out one ring that is
 // gone within a second. Quality: Medium three passes of the caustic, High four, Ultra high five. The pattern moves
-// slowly, so nothing flashes; light and dark follow the pool drawing under it.
+// slowly, so nothing flashes; light and dark follow the pool drawing under it. While Claude works (busy) the water
+// moves about 1.6 times as fast and the caustics shine a little brighter.
 
-const v = values({ q: [0, 4] })
+const v = values({ q: [0, 4], busy: [0, 1] })
+
+// x: the extra seconds busy has added, so the water speeds up without its pattern jumping.
+const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => vec4((first ? 0 : clock.at(vec2(0)).x) + dt * v.busy * 0.6, 0, 0, 1))
 
 /** The classic caustic: a few passes of a trigonometric warp, then how bright the folded light is. */
 function caustic(uv: vec2, t: number): number {
@@ -26,9 +31,11 @@ function caustic(uv: vec2, t: number): number {
 export default shader({
   fps: 30,
   passes: [
+    clock,
     picture(p => {
       const at = p.point
-      let push = vec2(sin(at.y / 120 + time * 0.6) * 4, sin(at.x / 150 + time * 0.5) * 4)
+      const t = time + clock.at(vec2(0)).x
+      let push = vec2(sin(at.y / 120 + t * 0.6) * 4, sin(at.x / 150 + t * 0.5) * 4)
       for (const q of pointers) {
         if (q.down > 0.5) {
           const away = vec2(at - q.at)
@@ -39,8 +46,8 @@ export default shader({
       }
       const uv = vec2(p.uv - push / size)
       const c = scene.sample(uv)
-      const light = caustic(vec2(uv * vec2(size.x / size.y, 1)), time * 0.25)
-      return vec4(vec3(c.rgb + vec3(0.75, 0.95, 1) * light * 0.35), 1)
+      const light = caustic(vec2(uv * vec2(size.x / size.y, 1)), t * 0.25)
+      return vec4(vec3(c.rgb + vec3(0.75, 0.95, 1) * light * (0.35 + 0.1 * v.busy)), 1)
     }),
   ],
 })

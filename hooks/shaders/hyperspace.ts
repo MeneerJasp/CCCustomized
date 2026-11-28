@@ -7,9 +7,10 @@ import type { Buffer } from 'claude-code/shader'
 // the ship speeds up over a second or so, the streaks lengthen and the heading glows; let go and it slows back to
 // cruise. Moving the pointer steers a little, eased like a ship turning. A longer streak spreads the same light
 // thinner, so speed never brightens the screen. Quality: Medium 450 stars, High 675, Ultra high 900. Over a
-// light sky the streaks darken it instead.
+// light sky the streaks darken it instead. While Claude works (busy) the ship cruises 1.8 times as fast, so the
+// stars stream past quicker.
 
-const v = values({ q: [0, 4] })
+const v = values({ q: [0, 4], busy: [0, 1] })
 
 function random(n: number): number {
   return fract(sin(n * 91.73) * 43758.5453)
@@ -27,7 +28,7 @@ const drive: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
     aim = vec2(mix(aim, vec2(vec2(0.5) + (vec2(q.where.xy) - 0.5) * 0.12), there))
   }
   const speed = first ? 0.1 : last.x
-  const goal = mix(0.1, 0.65, held)
+  const goal = mix(0.1 * (1 + 0.8 * v.busy), 0.65, held)
   const next = mix(speed, goal, 1 - exp(-dt * mix(0.9, 1.6, held)))
   const heading = vec2(mix(vec2(last.zw), aim, first ? 1 : 1 - exp(-dt * 1.2)))
   return vec4(next, fract((first ? 0 : last.y) + next * dt), heading)

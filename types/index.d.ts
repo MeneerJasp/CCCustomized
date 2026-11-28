@@ -44,7 +44,7 @@ export type Family = 'warm' | 'cool' | 'neutral' | 'pastel' | 'vivid' | 'retro' 
 export type ThemeRef = { kind: 'library'; id: string } | { kind: 'seed'; seed: string; name?: string }
 export type MineEntry = { id: string; name: string; seed: string }
 export type StudioTab = 'all' | 'fav' | 'recent' | 'mine'
-export type StudioView = 'themes' | 'backgrounds'
+export type StudioView = 'themes' | 'backgrounds' | 'looks'
 export type BgGroup = 'live' | 'nature' | 'space' | 'cozy' | 'abstract' | 'retro' | 'still'
 /** A background Claude drew for the person, kept in My backgrounds. */
 export type MyScene = { id: string; name: string; svg: string }
@@ -131,6 +131,8 @@ declare module 'claude-code' {
       contextHistory: number[]
       /** Each Live background's quality, 0 (Ultra low) to 4 (Ultra high), by background id; High when absent. */
       bgQuality: Record<string, number>
+      /** 1 while Claude works on a turn of this session, 0 otherwise: Live backgrounds liven with it. */
+      busy: number
     }
   }
 }

@@ -6,9 +6,10 @@ import type { Buffer } from 'claude-code/shader'
 // when it drifts into the light. Moving the pointer stirs the air: motes near its path are carried along and
 // pushed aside, then glide to rest. A press puffs them away from it. With no pointer the light wanders slowly on
 // its own. It eases, never jumps, and the glitter is slow, so nothing flashes. Quality: Medium 160 motes and the
-// glow, High 260 and a bright core, Ultra high 360 with a few out of focus near the eye.
+// glow, High 260 and a bright core, Ultra high 360 with a few out of focus near the eye. While Claude works (busy)
+// the currents carry the dust 1.7 times as fast and the light glows a little brighter.
 
-const v = values({ q: [0, 4] })
+const v = values({ q: [0, 4], busy: [0, 1] })
 const COUNT = 360
 
 function random(n: number): number {
@@ -37,7 +38,7 @@ const motes: Buffer = buffer({ size: [COUNT, 1], float: 32 }, p => {
   }
   const k = min(dt, 0.05)
   // Slow currents in the air, never quite still, and dust settles a little.
-  const drift = vec2(sin(pos.y * 0.0042 + time * 0.11 + h * 6.28) * 9, sin(pos.x * 0.0037 - time * 0.09 + h * 3.1 + 1.57) * 7 - 2)
+  const drift = vec2(vec2(sin(pos.y * 0.0042 + time * 0.11 + h * 6.28) * 9, sin(pos.x * 0.0037 - time * 0.09 + h * 3.1 + 1.57) * 7 - 2) * (1 + 0.7 * v.busy))
   vel = vec2(mix(vel, drift, 1 - exp(-k * 1.6)))
   for (const q of pointers) {
     const there = 1 - step(0.001, q.gone)
@@ -99,7 +100,7 @@ export default shader({
     picture(p => {
       const away = vec2((p.uv - vec2(aim.at(vec2(0)).xy)) * size)
       const d2 = dot(away, away)
-      const glow = exp(-d2 / (2 * 210 * 210))
+      const glow = exp(-d2 / (2 * 210 * 210)) * (1 + 0.25 * v.busy)
       const core = exp(-d2 / (2 * 55 * 55)) * step(2.5, v.q)
       const c = scene.sample(p.uv)
       const glints = vec3(dust.sample(p.uv).rgb)

@@ -7,6 +7,7 @@ import { SCENE_ALT, SCENES } from './scenes'
 // The engine reads atoms from a const in the file that uses them, so each file declares its own (same ref and shape).
 const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as Look | null, { shape: 'look-1' })
 const qualityAtom = atom({ plugin: 'cccustomized', key: 'bgQuality' } as const, {} as Record<string, number>)
+const busyAtom = atom({ plugin: 'cccustomized', key: 'busy' } as const, 0)
 
 /** A Live background's quality when none is chosen: High. */
 export const DEFAULT_QUALITY = 3
@@ -39,7 +40,8 @@ export function registerBackdrop(on: On): void {
     // every one is written out here; anywhere else, the picture shows alone.
     if (e.surface === 'desktop' && isLive && q >= 2) {
       const { Shader } = $.ui.resolve(e)
-      const values = { q }
+      // `busy` is 1 while Claude works on a turn: the app eases the shader to it, so the scene livens and settles.
+      const values = { q, busy: await read($, busyAtom) }
       if (scene === 'ccc-live-tide') return <Shader module="./shaders/tide.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-light') return <Shader module="./shaders/light.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-aurora') return <Shader module="./shaders/aurora.ts" values={values}>{picture}</Shader>

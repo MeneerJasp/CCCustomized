@@ -6,9 +6,10 @@ import { cos, dot, exp, floor, fract, length, max, normalize, picture, pointers,
 // rather than by sampling the surface again, which keeps it cheap enough to draw sharp. Shader space is y up.
 // Quality: Medium the swell and rings, High adds a cross swell, Ultra high a fine chop. One ring at a time and
 // slow, so nothing flashes. Light and dark follow the drawing. 30 frames a second keep it at full sharpness: slow
-// water looks as smooth, and reading the drawing through the moving surface is most of the cost.
+// water looks as smooth, and reading the drawing through the moving surface is most of the cost. While Claude works
+// (busy) the swell rises and a second drop falls between the first, so a drop lands every 1.3 s.
 
-const v = values({ q: [0, 4] })
+const v = values({ q: [0, 4], busy: [0, 1] })
 
 const random = (n: number): number => fract(sin(n * 91.73) * 43758.5453)
 
@@ -33,12 +34,18 @@ export default shader({
   passes: [
     picture(p => {
       const at = p.point
-      let slope = vec2(swell(at, vec2(0.011, 0.004), 0.5, 1.4))
-      if (v.q > 2.5) slope = vec2(slope + swell(at, vec2(-0.004, 0.013), 0.42, 1.1))
+      const lift = 1 + 0.5 * v.busy
+      let slope = vec2(swell(at, vec2(0.011, 0.004), 0.5, 1.4 * lift))
+      if (v.q > 2.5) slope = vec2(slope + swell(at, vec2(-0.004, 0.013), 0.42, 1.1 * lift))
       if (v.q > 3.5) slope = vec2(slope + swell(at, vec2(0.031, -0.022), 1.1, 0.35))
       // A drop every 2.6 s, somewhere new.
       const n = floor(time / 2.6)
       slope = vec2(slope + ring(at, vec2(vec2(random(n), random(n + 7.3)) * size), time - n * 2.6, 240, 2, 26))
+      // While busy, another drop halfway between, fading in with busy.
+      if (v.busy > 0.001) {
+        const m = floor((time - 1.3) / 2.6)
+        slope = vec2(slope + ring(at, vec2(vec2(random(m + 3.1), random(m + 11.9)) * size), time - 1.3 - m * 2.6, 240, 2, 26 * v.busy))
+      }
       for (const q of pointers) {
         if (q.down > 0.5) {
           slope = vec2(slope + ring(at, q.at, q.age, 420, 1, 34))

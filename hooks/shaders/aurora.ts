@@ -7,9 +7,16 @@ import type { Buffer } from 'claude-code/shader'
 // ripples away along the sky and settles; a press sends a surge of light running both ways along the curtain
 // nearest it. The edges and rays are worked out once a frame along a strip, so every pixel only looks them up.
 // Over a dark sky the light adds; over the light version it tints. Quality: Medium two curtains, High three,
-// Ultra high four. Slow; one surge a press, so nothing flashes.
+// Ultra high four. Slow; one surge a press, so nothing flashes. While Claude works (busy) the curtains shine about
+// half again as bright and ripple and drift about 1.8 times as fast.
 
-const v = values({ q: [0, 4] })
+const v = values({ q: [0, 4], busy: [0, 1] })
+
+// x: the extra seconds busy has added, so the sky speeds up without its curtains jumping.
+const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => vec4((first ? 0 : clock.at(vec2(0)).x) + dt * v.busy * 0.8, 0, 0, 1))
+
+/** The sky's own time: the time, running faster while busy. */
+const now = (): number => time + clock.at(vec2(0)).x
 
 function random(n: number): number {
   return fract(sin(mod(n, 289) * 91.73) * 43758.5453)
@@ -24,9 +31,10 @@ function wobble(x: number): number {
 
 /** Where curtain `k`'s edge rests at `x` (0 to 1 across), 0 to 1 up the window. */
 function rest(x: number, k: number): number {
-  const a = 0.035 * sin(x * (4.1 + k) + time * (0.05 + 0.02 * k) + k * 1.7)
-  const b = 0.02 * sin(x * (9.3 + 2 * k) - time * 0.09 + k * 4.1)
-  return 0.5 + 0.075 * k + a + b + 0.008 * sin(x * 23 + time * 0.21 + k)
+  const t = now()
+  const a = 0.035 * sin(x * (4.1 + k) + t * (0.05 + 0.02 * k) + k * 1.7)
+  const b = 0.02 * sin(x * (9.3 + 2 * k) - t * 0.09 + k * 4.1)
+  return 0.5 + 0.075 * k + a + b + 0.008 * sin(x * 23 + t * 0.21 + k)
 }
 
 // One row a curtain, 128 points along it: x how far its edge is pushed, y how fast; z and w a surge of light
@@ -75,8 +83,9 @@ const curtain: Buffer = buffer({ size: [1024, 4], float: 16 }, p => {
   const k = p.cell.y
   const x = (p.cell.x + 0.5) / 1024
   const s = string.sample(vec2(x, (k + 0.5) / 4))
-  const rays = wobble(x * 90 + time * 0.6 + k * 13) * 0.55 + wobble(x * 37 - time * 0.35 + k * 7) * 0.45
-  const patch = 0.45 + 0.55 * smoothstep(0.2, 0.8, 0.5 + 0.5 * sin(x * 2.3 + time * 0.04 + k * 2))
+  const t = now()
+  const rays = wobble(x * 90 + t * 0.6 + k * 13) * 0.55 + wobble(x * 37 - t * 0.35 + k * 7) * 0.45
+  const patch = 0.45 + 0.55 * smoothstep(0.2, 0.8, 0.5 + 0.5 * sin(x * 2.3 + t * 0.04 + k * 2))
   return vec4(rest(x, k) + s.x, rays * rays * 1.9 * patch, s.z + s.w, 1)
 })
 
@@ -87,6 +96,7 @@ const PINK = vec3(1, 0.32, 0.62)
 export default shader({
   fps: 60,
   passes: [
+    clock,
     string,
     curtain,
     picture(p => {
@@ -100,10 +110,10 @@ export default shader({
           const dy = p.uv.y - s.x
           const tall = 0.17 - 0.025 * k
           // Crisp below, fading upward; the far curtains are fainter.
-          const a = smoothstep(-0.006, 0.003, dy) * exp(-max(dy, 0) / tall * 2.4) * s.y * (1 - 0.17 * k) * (1 + 1.4 * s.z)
+          const a = smoothstep(-0.006, 0.003, dy) * exp(-max(dy, 0) / tall * 2.4) * s.y * (1 - 0.17 * k) * (1 + 1.4 * s.z) * (1 + 0.5 * v.busy)
           const tone = vec3(mix(GREEN, VIOLET, smoothstep(0, tall, dy)) + PINK * ((1 - smoothstep(0, 0.012, dy)) * 0.6))
           // The sky around a curtain glows faintly too.
-          const haze = exp(-abs(dy) * 9) * 0.12 * (1 - 0.2 * k)
+          const haze = exp(-abs(dy) * 9) * 0.12 * (1 - 0.2 * k) * (1 + 0.5 * v.busy)
           light = vec3(light + tone * a + GREEN * haze)
           amount = amount + a
         }

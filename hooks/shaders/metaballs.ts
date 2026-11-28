@@ -6,9 +6,10 @@ import type { Buffer } from 'claude-code/shader'
 // and melt together where they meet. The pointer warms the blobs near it, so they lift, and shoves them as it
 // passes; a press is a burst of heat. The wax is drawn glossy and round: lit from the top left, with a highlight,
 // a rim, and a glow that lights the liquid around it; warm wax is yellow, cool wax deep red. Shader space is y up.
-// Quality: Medium six blobs, High eight, Ultra high ten. Slow, so nothing flashes.
+// Quality: Medium six blobs, High eight, Ultra high ten. Slow, so nothing flashes. While Claude works (busy) the wax
+// glows warmer and the blobs rise and sink about half again as fast.
 
-const v = values({ q: [0, 4] })
+const v = values({ q: [0, 4], busy: [0, 1] })
 const COUNT = 10
 
 function random(n: number): number {
@@ -40,7 +41,7 @@ const blobs: Buffer = buffer({ size: [COUNT, 3], float: 32 }, p => {
   const up = pos.y / size.y
   // Warmed at the foot, cooled as it climbs.
   let heat = (1 - smoothstep(0.05, 0.3, up)) * 0.35 * (1 - warm) - (0.02 + 0.08 * smoothstep(0.5, 0.95, up)) * warm
-  let push = vec2(0, (warm - 0.45) * 70 + 6 * sin(time * 0.11 + h * 20))
+  let push = vec2(0, (warm - 0.45) * 70 * (1 + 0.5 * v.busy) + 6 * sin(time * 0.11 + h * 20))
   for (const q of pointers) {
     const there = 1 - step(0.001, q.gone)
     const d = vec2(pos - q.at)
@@ -98,7 +99,7 @@ export default shader({
       const diffuse = max(dot(n, toLight), 0)
       const shine = pow(max(dot(n, vec3(normalize(vec3(toLight + vec3(0, 0, 1))))), 0), 60)
       const rim = pow(1 - n.z, 3)
-      const wax = vec3(mix(vec3(0.75, 0.1, 0.25), vec3(1, 0.72, 0.25), warm))
+      const wax = vec3(mix(vec3(0.75, 0.1, 0.25), vec3(1, 0.72, 0.25), min(warm + 0.15 * v.busy, 1)))
       const lit = vec3(wax * (0.45 + 0.65 * diffuse) + vec3(shine * 0.55) + vec3(1, 0.6, 0.4) * (rim * 0.25))
       // The wax's glow lights the liquid around it.
       const glow = vec3(wax * (smoothstep(0.3, 1, field) * (1 - inside) * 0.28))
