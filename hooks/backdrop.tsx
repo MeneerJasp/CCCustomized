@@ -32,7 +32,8 @@ export function registerBackdrop(on: On): void {
     if (svg === undefined || (e.surface !== 'desktop' && e.surface !== 'mobile')) return next(e)
     // A Live background's quality: 0 Ultra low (a still picture), 1 Low (the moving drawing alone), 2 Medium to
     // 4 Ultra high (the shader, told the level as `q`).
-    const isLive = scene.startsWith('ccc-live-')
+    // Your own background is live too: a layer that reacts to the pointer and to Claude working (shaders/custom.ts).
+    const isLive = scene.startsWith('ccc-live-') || scene === 'ccc-custom'
     const q = isLive ? ((await read($, qualityAtom))[scene.slice(4)] ?? DEFAULT_QUALITY) : DEFAULT_QUALITY
     const { Svg } = $.ui.resolve(e)
     const picture = <Svg source={isLive && q === 0 ? still(svg) : svg} alt={SCENE_ALT[scene] ?? 'A background'} />
@@ -55,6 +56,7 @@ export function registerBackdrop(on: On): void {
       if (scene === 'ccc-live-embers') return <Shader module="./shaders/embers.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-smoke') return <Shader module="./shaders/smoke.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-dots') return <Shader module="./shaders/dots.ts" values={values}>{picture}</Shader>
+      if (scene === 'ccc-custom') return <Shader module="./shaders/custom.ts" values={values}>{picture}</Shader>
     }
     return picture
   })

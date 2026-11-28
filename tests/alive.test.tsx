@@ -42,3 +42,27 @@ test('a turn that ends in an error settles the background too', async ($, on) =>
   expect(((await ui.find({ type: 'Shader' }))?.props.values as { busy?: number }).busy).toBe(0)
   await ui.unmount()
 })
+
+const MINE = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" fill="#331122"/></svg>'
+
+test('your own background is live on desktop: it reacts to the pointer and livens while Claude works', async ($, on) => {
+  world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Mine', svg: MINE } } })
+  on('turn.start', () => ({ turnId: 't4' }) as never)
+  await start($)
+  const ui = await $.ui.mount(backdrop('ccc-custom'))
+  const shaderProps = async () => (await ui.find({ type: 'Shader' }))?.props as { module?: string; values?: { q?: number; busy?: number } } | undefined
+  expect(await shaderProps()).toMatchObject({ module: 'hooks/shaders/custom.ts', values: { q: 3, busy: 0 } })
+  expect((await ui.find({ type: 'Svg' }))?.props.source).toBe(MINE)
+  await $.turn.start({ text: 'go', turnId: 't4' } as never)
+  expect((await shaderProps())?.values?.busy).toBe(1)
+  await ui.unmount()
+})
+
+test('on the phone your own background is the drawing alone', async ($, on) => {
+  world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Mine', svg: MINE } } })
+  await start($)
+  const ui = await $.ui.mount({ ...backdrop('ccc-custom'), surface: 'mobile' } as never)
+  expect(await ui.find({ type: 'Shader' })).toBeUndefined()
+  expect((await ui.find({ type: 'Svg' }))?.props.source).toBe(MINE)
+  await ui.unmount()
+})
