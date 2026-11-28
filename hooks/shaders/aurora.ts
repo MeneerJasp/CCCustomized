@@ -1,58 +1,116 @@
-import { dot, exp, floor, fract, max, mix, picture, pointers, range, scene, shader, sin, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { abs, buffer, dot, dt, exp, first, floor, fract, max, min, mix, mod, picture, pointers, range, scene, shader, sign, sin, smoothstep, step, time, turn, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import type { Buffer } from 'claude-code/shader'
 
-// Live aurora: three curtains of light flow over the northern-lights drawing, each with a sharp lower edge that
-// fades upward, with rays running through it. Near the pointer they lift toward it and glow brighter. Over a dark
-// sky the light adds; over the light version it tints instead, so it never washes out. Bright enough to show
-// through the app's frosted panels (seen live: a fainter version did not). Slow and smooth: nothing flashes.
-// Quality: Medium two curtains, High three, Ultra high four.
+// Live aurora: curtains of light hang in the upper sky (shader space is y up), each with a crisp lower edge that
+// fades upward, green low and violet high with a pink fringe, and fine rays that drift along it. Each curtain's
+// edge is a string kept between frames that carries waves: moving the pointer through a curtain drags it, so it
+// ripples away along the sky and settles; a press sends a surge of light running both ways along the curtain
+// nearest it. The edges and rays are worked out once a frame along a strip, so every pixel only looks them up.
+// Over a dark sky the light adds; over the light version it tints. Quality: Medium two curtains, High three,
+// Ultra high four. Slow; one surge a press, so nothing flashes.
 
 const v = values({ q: [0, 4] })
 
-function hash(p: vec2): number {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
+function random(n: number): number {
+  return fract(sin(mod(n, 289) * 91.73) * 43758.5453)
 }
 
-function noise(p: vec2): number {
-  const i = vec2(floor(p))
-  const f = vec2(fract(p))
-  const u = vec2(f * f * (3 - 2 * f))
-  const bottom = mix(hash(i), hash(vec2(i + vec2(1, 0))), u.x)
-  const top = mix(hash(vec2(i + vec2(0, 1))), hash(vec2(i + vec2(1, 1))), u.x)
-  return mix(bottom, top, u.y)
+/** Smooth noise along a line. */
+function wobble(x: number): number {
+  const i = floor(x)
+  const f = fract(x)
+  return mix(random(i), random(i + 1), f * f * (3 - 2 * f))
 }
 
-const COLOURS = [vec3(0.25, 0.95, 0.65), vec3(0.3, 0.75, 1), vec3(0.65, 0.45, 1), vec3(0.95, 0.5, 0.75)]
+/** Where curtain `k`'s edge rests at `x` (0 to 1 across), 0 to 1 up the window. */
+function rest(x: number, k: number): number {
+  const a = 0.035 * sin(x * (4.1 + k) + time * (0.05 + 0.02 * k) + k * 1.7)
+  const b = 0.02 * sin(x * (9.3 + 2 * k) - time * 0.09 + k * 4.1)
+  return 0.5 + 0.075 * k + a + b + 0.008 * sin(x * 23 + time * 0.21 + k)
+}
+
+// One row a curtain, 128 points along it: x how far its edge is pushed, y how fast; z and w a surge of light
+// running east and west. Four short steps a frame keep the waves steady.
+const string: Buffer = buffer({ size: [128, 4], float: 32, repeat: 4 }, p => {
+  const k = p.cell.y
+  const h = min(dt, 0.05) * 0.25
+  const me = string.at(p.cell)
+  const l = string.at(vec2(p.cell - vec2(1, 0))).x
+  const r = string.at(vec2(p.cell + vec2(1, 0))).x
+  const row = (k + 0.5) / 4
+  let u = me.x
+  let vel = me.y
+  // A surge moves 64 points a second; it is read from where it was a step ago.
+  let east = string.sample(vec2((p.cell.x + 0.5 - 64 * h) / 128, row)).z * exp(-h * 1.1)
+  let west = string.sample(vec2((p.cell.x + 0.5 + 64 * h) / 128, row)).w * exp(-h * 1.1)
+  if (first) {
+    u = 0
+    vel = 0
+    east = 0
+    west = 0
+  }
+  const x = (p.cell.x + 0.5) / 128
+  vel = vel + h * (38 * 38 * (l + r - 2 * u) - 1.4 * vel - 5 * u)
+  for (const q of pointers) {
+    const there = 1 - step(0.001, q.gone)
+    const move = vec2((vec2(q.where.xy) - vec2(q.where.zw)) / max(dt, 0.001))
+    const edge = rest(q.where.x, k)
+    const up = q.where.y - edge
+    const near = exp(-(up * up) / (2 * 0.1 * 0.1)) * there
+    const across = x - q.where.x
+    const g = exp(-(across * across) / (2 * 0.035 * 0.035))
+    // Dragged by the pointer's rise and fall, and pushed away from its side as it sweeps past.
+    const push = move.y + 0.4 * abs(move.x) * sign(-up)
+    vel = mix(vel, push * 0.5, min(g * near * h * 12, 1))
+    const fresh = q.down * (1 - step(0.0001, q.age)) * (1 - step(0.5, turn))
+    east = east + g * near * fresh
+    west = west + g * near * fresh
+  }
+  u = u + vel * h
+  return vec4(u, vel, min(east, 1.5), min(west, 1.5))
+})
+
+// Along each curtain, 1024 points: x its edge, y how bright its rays are there, z its surge.
+const curtain: Buffer = buffer({ size: [1024, 4], float: 16 }, p => {
+  const k = p.cell.y
+  const x = (p.cell.x + 0.5) / 1024
+  const s = string.sample(vec2(x, (k + 0.5) / 4))
+  const rays = wobble(x * 90 + time * 0.6 + k * 13) * 0.55 + wobble(x * 37 - time * 0.35 + k * 7) * 0.45
+  const patch = 0.45 + 0.55 * smoothstep(0.2, 0.8, 0.5 + 0.5 * sin(x * 2.3 + time * 0.04 + k * 2))
+  return vec4(rest(x, k) + s.x, rays * rays * 1.9 * patch, s.z + s.w, 1)
+})
+
+const GREEN = vec3(0.2, 1, 0.58)
+const VIOLET = vec3(0.55, 0.32, 1)
+const PINK = vec3(1, 0.32, 0.62)
 
 export default shader({
-  fps: 30,
+  fps: 60,
   passes: [
+    string,
+    curtain,
     picture(p => {
-      const uv = p.uv
-      const c = scene.sample(uv)
-      // How near the pointer this spot is, 0 to 1.
-      let near = 0
-      for (const q of pointers) {
-        const away = vec2((uv - vec2(q.where.xy)) * vec2(1.6, 1))
-        near = max(near, exp(-dot(away, away) / 0.03) * (1 - smoothstep(0, 1, q.gone)))
-      }
+      const c = scene.sample(p.uv)
+      const count = 2 + step(2.5, v.q) + step(3.5, v.q)
       let light = vec3(0)
-      let strength = 0
-      const curtains = 2 + step(2.5, v.q) + step(3.5, v.q)
+      let amount = 0
       for (const k of range(4)) {
-        if (k < curtains) {
-          const drift = noise(vec2(uv.x * (1.6 + 0.5 * k) + time * (0.05 + 0.02 * k), 3.7 * k))
-          const line = 0.16 + 0.07 * k + 0.14 * drift + 0.08 * near
-          const below = uv.y - line
-          const curtain = exp(-max(below, 0) * 45) * exp(-max(-below, 0) * 5)
-          const rays = 0.6 + 0.4 * noise(vec2(uv.x * 42 + time * 0.3, 1.3 * k))
-          const a = curtain * rays * (0.75 + 0.9 * near) * smoothstep(0.8, 0.3, uv.y)
-          light = vec3(light + COLOURS[k]! * a)
-          strength = strength + a
+        if (k < count) {
+          const s = curtain.sample(vec2(p.uv.x, (k + 0.5) / 4))
+          const dy = p.uv.y - s.x
+          const tall = 0.17 - 0.025 * k
+          // Crisp below, fading upward; the far curtains are fainter.
+          const a = smoothstep(-0.006, 0.003, dy) * exp(-max(dy, 0) / tall * 2.4) * s.y * (1 - 0.17 * k) * (1 + 1.4 * s.z)
+          const tone = vec3(mix(GREEN, VIOLET, smoothstep(0, tall, dy)) + PINK * ((1 - smoothstep(0, 0.012, dy)) * 0.6))
+          // The sky around a curtain glows faintly too.
+          const haze = exp(-abs(dy) * 9) * 0.12 * (1 - 0.2 * k)
+          light = vec3(light + tone * a + GREEN * haze)
+          amount = amount + a
         }
       }
       const bright = dot(vec3(c.rgb), vec3(0.3, 0.59, 0.11))
-      const dark = vec3(c.rgb + light)
-      const pale = vec3(mix(vec3(c.rgb), vec3(light * 0.5), smoothstep(0, 1, strength) * 0.45))
+      const dark = vec3(c.rgb + light * 0.85)
+      const pale = vec3(mix(vec3(c.rgb), vec3(light * 0.5), smoothstep(0, 1, amount) * 0.5))
       return vec4(vec3(mix(dark, pale, smoothstep(0.45, 0.7, bright))), 1)
     }),
   ],

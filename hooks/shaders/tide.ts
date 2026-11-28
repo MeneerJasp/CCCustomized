@@ -1,56 +1,56 @@
-import { exp, floor, fract, length, normalize, picture, pointers, scene, shader, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { cos, dot, exp, floor, fract, length, max, normalize, picture, pointers, pow, scene, shader, sin, size, smoothstep, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
 
-// Rippling tide. Slow bands of light drift across the water and it sways; every few seconds a drop falls somewhere
-// and sends out one ring, so it stays alive while the pointer is still. The pointer pushes a wake and a press sends
-// a ring (seen live: the pointer arrives, over the app too, but not while the app shows a question box under a
-// reply). The app frosts its panels over the backdrop, so every part is sized to show through that. One ring at a
-// time and slow light bands, so nothing flashes. Light and dark follow the tide drawing under it. Quality: Medium
-// leaves out the light bands, High has them, Ultra high adds a second, finer set.
+// Rippling tide: a lit water surface over the tide drawing. The surface is a height field (a slow swell, a drop
+// every few seconds, a ring per press, a wake behind the pointer); its slope bends the drawing beneath (refraction)
+// and catches the light (a crisp highlight), so the water reads as water. Each term's slope is worked out exactly
+// rather than by sampling the surface again, which keeps it cheap enough to draw sharp. Shader space is y up.
+// Quality: Medium the swell and rings, High adds a cross swell, Ultra high a fine chop. One ring at a time and
+// slow, so nothing flashes. Light and dark follow the drawing. 30 frames a second keep it at full sharpness: slow
+// water looks as smooth, and reading the drawing through the moving surface is most of the cost.
 
 const v = values({ q: [0, 4] })
 
 const random = (n: number): number => fract(sin(n * 91.73) * 43758.5453)
 
-/** One ring from `centre`, `t` seconds old, gone within `life` seconds: how far it pushes and how bright it is. */
-function ring(at: vec2, centre: vec2, t: number, speed: number, life: number): vec3 {
-  const away = vec2(at - centre)
-  const edge = length(away) - t * speed
-  const fade = exp(-t * (3 / life)) * (1 - smoothstep(life * 0.7, life, t))
-  const wave = sin(edge * 0.06) * exp(-(edge * edge) / 1600) * fade
-  return vec3(vec2(normalize(vec2(away + 0.001)) * wave), wave)
+/** The slope (xy) of one ring centred at `c`, `t` seconds old, gone within `life` seconds. */
+function ring(at: vec2, c: vec2, t: number, speed: number, life: number, height: number): vec2 {
+  const d = vec2(at - c)
+  const r = max(length(d), 0.001)
+  const u = r - t * speed
+  const fade = exp(-t * (2.5 / life)) * (1 - smoothstep(life * 0.7, life, t)) * height
+  const env = exp(-(u * u) / 1800)
+  const slope = (0.07 * cos(u * 0.07) - (u / 900) * sin(u * 0.07)) * env * fade
+  return vec2(d / r * slope)
 }
 
-const BEAT = 2.6
+/** The slope of a swell `a sin(k . p - w t)`. */
+function swell(at: vec2, k: vec2, w: number, a: number): vec2 {
+  return vec2(k * (a * cos(dot(k, at) - w * time)))
+}
 
 export default shader({
-  fps: 60,
+  fps: 30,
   passes: [
     picture(p => {
       const at = p.point
-      let push = vec2(sin(at.y / 140 + time * 0.5) * 6, sin(at.x / 180 + time * 0.4) * 5)
-      // Caustics: two slow crossing waves of light.
-      let shine = 0.05 * step(2.5, v.q) * sin(at.x / 210 + at.y / 330 + time * 0.35) * sin(at.y / 170 - at.x / 400 - time * 0.27)
-      if (v.q > 3.5) shine = shine + 0.03 * sin(at.x / 90 - at.y / 140 + time * 0.5) * sin(at.y / 75 + at.x / 160 - time * 0.42)
-      // A drop: one ring every BEAT seconds, somewhere new each time.
-      const n = floor(time / BEAT)
-      const drop = ring(at, vec2(vec2(random(n), random(n + 7.3)) * size), time - n * BEAT, 260, 2)
-      push = vec2(push + vec2(drop.xy) * 18)
-      shine = shine + drop.z * 0.12
+      let slope = vec2(swell(at, vec2(0.011, 0.004), 0.5, 1.4))
+      if (v.q > 2.5) slope = vec2(slope + swell(at, vec2(-0.004, 0.013), 0.42, 1.1))
+      if (v.q > 3.5) slope = vec2(slope + swell(at, vec2(0.031, -0.022), 1.1, 0.35))
+      // A drop every 2.6 s, somewhere new.
+      const n = floor(time / 2.6)
+      slope = vec2(slope + ring(at, vec2(vec2(random(n), random(n + 7.3)) * size), time - n * 2.6, 240, 2, 26))
       for (const q of pointers) {
         if (q.down > 0.5) {
-          const hit = ring(at, q.at, q.age, 450, 1)
-          push = vec2(push + vec2(hit.xy) * 24)
-          shine = shine + hit.z * 0.16
+          slope = vec2(slope + ring(at, q.at, q.age, 420, 1, 34))
         } else {
-          const away = vec2(at - q.at)
-          const r = length(away)
-          const wake = exp(-(r * r) / (2 * 90 * 90)) * (1 - smoothstep(0, 1, q.gone))
-          push = vec2(push + vec2(normalize(vec2(away + 0.001))) * wake * 14)
-          shine = shine + wake * 0.06
+          const d = vec2(at - q.at)
+          slope = vec2(slope - d * (exp(-dot(d, d) / (2 * 80 * 80)) * 14 / (80 * 80)) * (1 - smoothstep(0, 1, q.gone)))
         }
       }
-      const c = scene.sample(vec2(p.uv - push / size))
-      return vec4(vec3(c.rgb + shine), 1)
+      const c = scene.sample(vec2(p.uv - slope * 9 / size))
+      const normal = vec3(normalize(vec3(-slope * 1.6, 1)))
+      const shine = pow(max(dot(normal, vec3(normalize(vec3(-0.35, 0.45, 1)))), 0), 90) * 0.55
+      return vec4(vec3(c.rgb * (0.92 + 0.08 * normal.z) + shine), 1)
     }),
   ],
 })

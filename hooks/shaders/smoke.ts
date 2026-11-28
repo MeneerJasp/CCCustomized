@@ -1,55 +1,163 @@
-import { dot, exp, floor, fract, mix, picture, pointers, range, scene, shader, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { abs, buffer, clamp, dot, dt, exp, first, length, max, min, mix, normalize, picture, pointers, range, scene, shader, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import type { Buffer } from 'claude-code/shader'
 
-// Smoke: soft wisps curl upward over the silk drawing and part around the pointer. The wisps are noise folded into
-// itself. Quality: Medium three layers of noise, High four, Ultra high five with a second fold. Slow and soft, so
-// nothing flashes; over the light version the smoke is a darker grey.
+// Smoke: a real fluid. Three plumes rise from the foot of the silk drawing, carried up by their own warmth, and
+// curl as they go. The air is kept between frames as a velocity field on a coarse grid: each frame it is carried
+// along by itself, warm smoke lifts it, its swirls are kept alive (vorticity confinement), and it is made to flow
+// without bunching up (a pressure solve). Moving the pointer drags the air along with it, so the smoke is pushed
+// and peels off in eddies behind it; a press breathes out a puff of air and smoke that shoves the smoke around it
+// away. The smoke itself is carried on a finer grid and lit from the top left. Shader space is y up. Quality:
+// Medium two plumes and flat smoke, High three plumes, lit, Ultra high stronger swirls. Slow and soft, so nothing
+// flashes; over the light version the smoke is a darker grey.
 
 const v = values({ q: [0, 4] })
 
-function hash(p: vec2): number {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
+// The air's grid is 1 texel to 8 points, and works in texels and seconds.
+const AIR = 0.125
+
+/** A gentle step, so a slow frame never throws the air. */
+const step_ = (): number => min(dt, 0.05)
+
+/** Where a plume rises from, in points, and how strongly; `k` is 0, 1 or 2. */
+function plume(k: number): vec3 {
+  const x = 0.22 + 0.28 * k + 0.025 * sin(time * 0.23 + k * 2.1) + 0.012 * sin(time * 0.71 + k * 4.3)
+  const strength = 0.75 + 0.25 * sin(time * 0.31 + k * 1.7)
+  return vec3(x * size.x, 14, strength * step(k + 0.5, 2 + step(2.5, v.q)))
 }
 
-function noise(p: vec2): number {
-  const i = vec2(floor(p))
-  const f = vec2(fract(p))
-  const u = vec2(f * f * (3 - 2 * f))
-  return mix(mix(hash(i), hash(vec2(i + vec2(1, 0))), u.x), mix(hash(vec2(i + vec2(0, 1))), hash(vec2(i + vec2(1, 1))), u.x), u.y)
+/** How far `at` is from the segment from `a` to `b`. */
+function toSegment(at: vec2, a: vec2, b: vec2): number {
+  const ab = vec2(b - a)
+  const t = clamp(dot(vec2(at - a), ab) / max(dot(ab, ab), 0.0001), 0, 1)
+  return length(vec2(at - a - ab * t))
 }
 
-function fbm(p: vec2): number {
-  const octaves = 3 + step(2.5, v.q) + step(3.5, v.q)
-  let total = 0
-  let amp = 0.5
-  let at = vec2(p)
-  for (const k of range(5)) {
-    if (k < octaves) {
-      total = total + amp * noise(at)
-      at = vec2(at * 2.02 + vec2(3.1, 1.7))
-      amp = amp * 0.5
+// The air's spin, from last frame's air.
+const curl: Buffer = buffer({ scale: AIR, float: 32 }, p => {
+  const l = air.at(vec2(p.cell - vec2(1, 0))).y
+  const r = air.at(vec2(p.cell + vec2(1, 0))).y
+  const b = air.at(vec2(p.cell - vec2(0, 1))).x
+  const t = air.at(vec2(p.cell + vec2(0, 1))).x
+  return vec4(0.5 * (r - l - (t - b)), 0, 0, 1)
+})
+
+// The air this frame, before the pressure solve: carried along by itself, then lifted, spun and pushed.
+const moved: Buffer = buffer({ scale: AIR, float: 32 }, p => {
+  const h = step_()
+  const here = vec2(air.at(p.cell).xy)
+  let vel = vec2(air.sample(vec2((p.cell + 0.5 - here * h) / air.size)).xy)
+  if (first) vel = vec2(0)
+  vel = vec2(vel * exp(-h * 0.25))
+  const at = vec2(p.uv * size)
+  // Warm smoke rises.
+  vel.y = vel.y + h * 10 * dye.sample(p.uv).x
+  // Vorticity confinement: push along the edge of each swirl, so the curls do not smear away.
+  const w = curl.at(p.cell).x
+  const grad = vec2(
+    abs(curl.at(vec2(p.cell + vec2(1, 0))).x) - abs(curl.at(vec2(p.cell - vec2(1, 0))).x),
+    abs(curl.at(vec2(p.cell + vec2(0, 1))).x) - abs(curl.at(vec2(p.cell - vec2(0, 1))).x),
+  )
+  const n = vec2(grad / (length(grad) + 0.0001))
+  const spin = 1.2 + 1.2 * step(2.5, v.q) + 1.4 * step(3.5, v.q)
+  vel = vec2(vel + vec2(n.y * w, -n.x * w) * (spin * h))
+  // Each plume blows up, swaying, so it breaks into eddies as it climbs.
+  for (const k of range(3)) {
+    const src = vec3(plume(k))
+    const d = vec2(at - vec2(src.xy))
+    const g = exp(-dot(d, d) / (2 * 22 * 22)) * src.z
+    vel = vec2(mix(vel, vec2(4 * sin(time * 1.3 + k * 2.4), 16), min(g * h * 8, 1)))
+  }
+  // The pointer drags the air along its path, as a hand through smoke.
+  for (const q of pointers) {
+    const there = 1 - step(0.001, q.gone)
+    const push = vec2(vec2(q.at - q.was) / max(dt, 0.001) * AIR)
+    const fast = min(length(push), 160)
+    const drag = vec2(normalize(vec2(push + 0.0001)) * fast)
+    const away = toSegment(at, q.was, q.at)
+    const g = exp(-(away * away) / (2 * 30 * 30)) * there * step(0.5, fast)
+    vel = vec2(mix(vel, drag, g * 0.7))
+  }
+  return vec4(vel, 0, 1)
+})
+
+// How much the air bunches up, less a press's puff of new air, which the solve then makes flow outward.
+const spread: Buffer = buffer({ scale: AIR, float: 32 }, p => {
+  const l = moved.at(vec2(p.cell - vec2(1, 0))).x
+  const r = moved.at(vec2(p.cell + vec2(1, 0))).x
+  const b = moved.at(vec2(p.cell - vec2(0, 1))).y
+  const t = moved.at(vec2(p.cell + vec2(0, 1))).y
+  let div = 0.5 * (r - l + t - b)
+  const at = vec2(p.uv * size)
+  for (const q of pointers) {
+    if (q.down > 0.5) {
+      const d = vec2(at - q.at)
+      div = div - 26 * exp(-dot(d, d) / (2 * 26 * 26)) * (1 - smoothstep(0.15, 0.35, q.age))
     }
   }
-  return total
-}
+  return vec4(div, 0, 0, 1)
+})
+
+// The pressure, solved a little more each run, starting from last frame's.
+const pressure: Buffer = buffer({ scale: AIR, float: 32, repeat: 20 }, p => {
+  const l = pressure.at(vec2(p.cell - vec2(1, 0))).x
+  const r = pressure.at(vec2(p.cell + vec2(1, 0))).x
+  const b = pressure.at(vec2(p.cell - vec2(0, 1))).x
+  const t = pressure.at(vec2(p.cell + vec2(0, 1))).x
+  const solved = (l + r + b + t - spread.at(p.cell).x) * 0.25
+  return vec4(first ? 0 : solved, 0, 0, 1)
+})
+
+// The air at the end of the frame: what moved, less the pressure's push.
+const air: Buffer = buffer({ scale: AIR, float: 32 }, p => {
+  const l = pressure.at(vec2(p.cell - vec2(1, 0))).x
+  const r = pressure.at(vec2(p.cell + vec2(1, 0))).x
+  const b = pressure.at(vec2(p.cell - vec2(0, 1))).x
+  const t = pressure.at(vec2(p.cell + vec2(0, 1))).x
+  return vec4(vec2(vec2(moved.at(p.cell).xy) - vec2(r - l, t - b) * 0.5), 0, 1)
+})
+
+// The smoke, on a grid four times finer: carried by the air, fed by the plumes and puffs, fading as it climbs.
+const dye: Buffer = buffer({ scale: 0.5, float: 16 }, p => {
+  const h = step_()
+  const back = vec2(p.uv - vec2(air.sample(p.uv).xy) / air.size * h)
+  let d = first ? 0 : dye.sample(back).x
+  d = d * exp(-h * (0.12 + 0.6 * smoothstep(0.7, 1, p.uv.y)))
+  const at = vec2(p.uv * size)
+  for (const k of range(3)) {
+    const src = vec3(plume(k))
+    const e = vec2(at - vec2(src.xy))
+    d = d + exp(-dot(e, e) / (2 * 12 * 12)) * src.z * h * 3
+  }
+  for (const q of pointers) {
+    if (q.down > 0.5) {
+      const e = vec2(at - q.at)
+      d = d + exp(-dot(e, e) / (2 * 16 * 16)) * h * 5 * (1 - smoothstep(0.15, 0.35, q.age))
+    }
+  }
+  return vec4(min(d, 3), 0, 0, 1)
+})
 
 export default shader({
   fps: 30,
   passes: [
+    curl,
+    moved,
+    spread,
+    pressure,
+    air,
+    dye,
     picture(p => {
-      let uv = vec2(p.uv * vec2(size.x / size.y, 1))
-      for (const q of pointers) {
-        const d = vec2((p.uv - vec2(q.where.xy)) * vec2(size.x / size.y, 1))
-        uv = vec2(uv + d * exp(-dot(d, d) / 0.015) * 1.2 * (1 - smoothstep(0, 1, q.gone)))
-      }
-      const rise = vec2(0, time * 0.06)
-      let fold = vec2(fbm(vec2(uv * 2 + rise)), fbm(vec2(uv * 2 + vec2(4.3, 1.1) + rise)))
-      if (v.q > 3.5) fold = vec2(fbm(vec2(uv * 2.5 + fold + rise)), fbm(vec2(uv * 2.5 - fold + vec2(2.2, 0) + rise)))
-      const density = fbm(vec2(uv * 3 + fold * 1.6 + vec2(0, time * 0.1)))
-      const smoke = smoothstep(0.45, 0.85, density) * 0.4
       const c = scene.sample(p.uv)
+      const d = dye.sample(p.uv).x
+      // Lit from the top left: smoke with more smoke between it and the light is darker, so it billows.
+      let lit = 1
+      if (v.q > 2.5) lit = clamp(1 + (d - dye.sample(vec2(p.uv + vec2(-9, 12) / size)).x) * 1.4, 0.5, 1.3)
+      const cover = (1 - exp(-d * 2.2)) * 0.88
       const bright = dot(vec3(c.rgb), vec3(0.3, 0.59, 0.11))
-      const tint = vec3(mix(vec3(0.85, 0.86, 0.9), vec3(0.35, 0.36, 0.42), smoothstep(0.45, 0.7, bright)))
-      return vec4(vec3(mix(vec3(c.rgb), tint, smoke)), 1)
+      // Thin smoke scatters blue, thick smoke is whiter.
+      const pale = vec3(mix(vec3(0.62, 0.7, 0.86), vec3(0.88, 0.88, 0.9), smoothstep(0.15, 1.2, d)))
+      const tint = vec3(mix(pale, vec3(0.34, 0.35, 0.4), smoothstep(0.45, 0.7, bright)))
+      return vec4(vec3(mix(vec3(c.rgb), vec3(tint * lit), cover)), 1)
     }),
   ],
 })

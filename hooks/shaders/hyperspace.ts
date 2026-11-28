@@ -1,44 +1,96 @@
-import { atan, dot, exp, floor, fract, length, log, mix, picture, PI, pointers, range, scene, shader, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { buffer, dot, dt, exp, first, fract, length, max, min, mix, mod, picture, pointers, pow, scene, shader, shapes, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import type { Buffer } from 'claude-code/shader'
 
-// Hyperspace: stars stream slowly outward past the viewer, from a centre that leans toward the pointer. Each layer
-// is a ring of cells in log-radius and angle that drifts outward; a cell may hold one small star, stretched along
-// its path. Quality: Medium three layers, High four, Ultra high five. Sparse, small and slow, so nothing flashes.
-// Over a light sky the stars darken it instead of brightening.
+// Hyperspace: a real starfield in depth. Every star has its own place in space and comes toward the viewer, so
+// far ones crowd near the heading and creep, near ones race out to the edges; each is drawn as the streak it makes
+// while the shutter is open, so they stay dots at cruise and stretch into lines at speed. Hold a press to jump:
+// the ship speeds up over a second or so, the streaks lengthen and the heading glows; let go and it slows back to
+// cruise. Moving the pointer steers a little, eased like a ship turning. A longer streak spreads the same light
+// thinner, so speed never brightens the screen. Quality: Medium 450 stars, High 675, Ultra high 900. Over a
+// light sky the streaks darken it instead.
 
 const v = values({ q: [0, 4] })
 
-function hash(p: vec2): number {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
+function random(n: number): number {
+  return fract(sin(n * 91.73) * 43758.5453)
 }
+
+// x: the speed, in depth a second; y: how far the ship has gone (only its fraction matters); zw: where it heads,
+// 0 to 1 across the window.
+const drive: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
+  const last = drive.at(vec2(0))
+  let held = 0
+  let aim = vec2(0.5 + 0.02 * sin(time * 0.05), 0.5 + 0.015 * sin(time * 0.07 + 1))
+  for (const q of pointers) {
+    const there = 1 - step(0.001, q.gone)
+    held = max(held, q.down * there)
+    aim = vec2(mix(aim, vec2(vec2(0.5) + (vec2(q.where.xy) - 0.5) * 0.12), there))
+  }
+  const speed = first ? 0.1 : last.x
+  const goal = mix(0.1, 0.65, held)
+  const next = mix(speed, goal, 1 - exp(-dt * mix(0.9, 1.6, held)))
+  const heading = vec2(mix(vec2(last.zw), aim, first ? 1 : 1 - exp(-dt * 1.2)))
+  return vec4(next, fract((first ? 0 : last.y) + next * dt), heading)
+})
+
+// The streaks, added up. Eight bits a lane are plenty for light this faint, and half the cost of more.
+const sky: Buffer = buffer({})
+
+const stars = shapes(
+  { count: 4, instances: 900, cover: 0.5, draw: 'strip', into: sky, blend: 'add', clear: true },
+  (vertex, i) => {
+    const count = 450 + 225 * step(2.5, v.q) + 225 * step(3.5, v.q)
+    const h = random(i + 1)
+    // Its place across the view, kept off the heading itself so every star moves.
+    const turn = 6.2832 * fract(h * 13.1)
+    const reach = 0.12 + 1.7 * pow(fract(h * 71.7), 0.5)
+    const place = vec2(vec2(sin(turn + 1.5708), sin(turn)) * reach)
+    const d = drive.at(vec2(0))
+    // Its depth: 1 far, near 0 as it passes.
+    const z = 0.03 + 0.97 * fract(fract(h * 5.37) - d.y)
+    const tz = z + max(d.x * 0.1, 0.004)
+    const centre = vec2(vec2(d.zw) * size)
+    const scale = size.y * 0.06
+    const head = vec2(centre + place * (scale / z))
+    const tail = vec2(centre + place * (scale / tz))
+    const along = vec2(head - tail)
+    const long = max(length(along), 0.001)
+    const dir = vec2(along / long)
+    const side = vec2(-dir.y, dir.x)
+    const width = 0.55 + 1.2 * smoothstep(0.6, 0.05, z)
+    const end = step(1.5, vertex)
+    const across = 1 - 2 * mod(vertex, 2)
+    const spot = vec2(mix(vec2(head + dir * width), vec2(tail - dir * width), end) + side * (across * width))
+    // Fades in from far away; a longer streak spreads its light thinner.
+    const light = smoothstep(1, 0.6, z) * min(1, pow(7 / max(long, 1), 0.65))
+    return { at: vec2(spot / size * 2 - 1), a: vec4(across, end, light, 0), hide: i >= count }
+  },
+  s => {
+    const fade = 1 - s.a.x * s.a.x
+    const k = fade * fade * s.a.z * mix(1, 0.3, s.a.y)
+    const tone = vec3(mix(vec3(1, 0.98, 0.95), vec3(0.55, 0.7, 1), s.a.y))
+    return vec4(vec3(tone * k), k)
+  },
+)
 
 export default shader({
   fps: 60,
   passes: [
+    drive,
+    sky,
+    stars,
     picture(p => {
       const c = scene.sample(p.uv)
-      let centre = vec2(0.5, 0.45)
-      for (const q of pointers) {
-        centre = vec2(centre + (vec2(q.where.xy) - centre) * 0.18 * (1 - smoothstep(0, 1, q.gone)))
-      }
-      const d = vec2((p.uv - centre) * vec2(size.x / size.y, 1))
-      const r = length(d)
-      const a = atan(d.y, d.x)
-      const layers = 3 + step(2.5, v.q) + step(3.5, v.q)
-      let light = 0
-      for (const k of range(5)) {
-        if (k < layers) {
-          const g = vec2((a / PI) * (18 + 6 * k), log(r + 0.0001) * (3 + k) - time * (0.22 + 0.05 * k))
-          const cell = vec2(floor(g))
-          const f = vec2(fract(g))
-          const spot = vec2(hash(cell), hash(vec2(cell + 13.7)))
-          const off = vec2((f - spot) * vec2(1, 0.3))
-          light = light + exp(-dot(off, off) * 900) * step(0.6, hash(vec2(cell + 4.1)))
-        }
-      }
-      light = light * smoothstep(0.03, 0.3, r)
+      const light = vec3(sky.sample(p.uv).rgb)
+      const d = drive.at(vec2(0))
+      const away = vec2((p.uv - vec2(d.zw)) * vec2(size.x / size.y, 1))
+      const warp = smoothstep(0.12, 0.65, d.x)
+      // The heading glows at speed, and the edges dim a little, as if the view narrows.
+      const core = exp(-dot(away, away) * mix(40, 12, warp)) * (0.05 + 0.18 * warp)
+      const base = vec3(c.rgb * (1 - 0.18 * warp * min(length(away), 1)))
       const bright = dot(vec3(c.rgb), vec3(0.3, 0.59, 0.11))
-      const lit = vec3(c.rgb + vec3(0.85, 0.9, 1) * light)
-      const inked = vec3(c.rgb - vec3(0.35, 0.3, 0.2) * light)
+      const lit = vec3(base + light + vec3(0.5, 0.62, 1) * core)
+      const inked = vec3(base - light * vec3(0.45, 0.4, 0.3) - vec3(0.2, 0.15, 0.05) * core)
       return vec4(vec3(mix(lit, inked, smoothstep(0.45, 0.7, bright))), 1)
     }),
   ],
