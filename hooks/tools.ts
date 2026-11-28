@@ -29,7 +29,7 @@ export const refuse = (text: string): ToolAnswer => ({ isError: true, result: `c
 const LOOK_DESCRIPTION = `Change how the Claude app looks: colours, background, conversation fonts and message boxes. Everything is checked before it is applied; a refused value names its field and the allowed range, and the current look stays.
 
 Actions:
-- {"action":"get"}: the stored look, theme names, the background library and My backgrounds, ready-made looks (a whole mood: theme, Live background, type and sound; set one's look to apply it), example looks, which attributes another visual mod controls, and whether a change is pending.
+- {"action":"get"}: the stored look, theme names, the background library and My backgrounds, ready-made looks (a whole mood: theme, Live background and type; set one's look to apply it), example looks, which attributes another visual mod controls, and whether a change is pending.
 - {"action":"set","look":{...},"merge":true}: merge into the stored look (merge:false replaces it) and apply.
 - {"action":"reset"}: remove this look (another mod's look stays).
 - {"action":"apply_now"}: apply a pending look now, replacing another mod's animated background.

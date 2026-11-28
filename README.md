@@ -4,10 +4,9 @@ Make the Claude desktop app look the way you want, and add small dashboard block
 
 ## What you can change
 
-- **Looks:** ten complete moods in one press, each a theme, a Live background, type and sound that belong together: Rainy evening, Ember forge, Night meadow, Deep space, Northern lights, Snow cabin, Lava lounge, Still pool, Seaside and Neon arcade.
+- **Looks:** ten complete moods in one press, each a theme, a Live background and type that belong together: Rainy evening, Ember forge, Night meadow, Deep space, Northern lights, Snow cabin, Lava lounge, Still pool, Seaside and Neon arcade.
 - **Colours:** the whole app palette in light and dark mode. Pick from 34 themes in seven families (warm, cool, neutral, pastel, vivid, retro, high contrast), or type any colour (`#d6336c`, or a name like `teal`) and get a whole matching theme.
 - **Backgrounds:** 13 **Live** backgrounds that play on your graphics card and react to your mouse (Rippling tide, Follow light, Live aurora, Liquid colour, Hyperspace, Rain on glass, Swarm, Pool, Metaballs, Blizzard, Embers, Smoke, Magnetic dots), each with a quality setting, that liven while Claude works on your turn and settle when it's done, 26 slow animated scenes in five groups (nature, space, cozy, abstract, retro) and two still ones in your theme's colours, each with a light and a dark version. Or your own: ask Claude to draw one. Photos and videos can't be shown (the app takes only vector drawings), so Claude redraws what they show. Animation stops when your system asks for reduced motion.
-- **Sound:** every look has sound. Each background brings an ambience that fits it (rain on glass, a crackling fire, wind, crickets, waves, a deep space hum and more), and every look has soft cues for Claude's moments: your message sent, a tool call, a question, the turn done or failed. The app plays it only after you turn sound on with the speaker in the title bar, and you can keep the cues without the ambience.
 - **Fonts and message style:** the conversation's text, headings, your messages, Claude's replies and tool-call rows. You can set the font style (sans, serif, mono, code or handwriting-like), size, weight, spacing, bubble colour, corners, borders and shadows.
 - **Blocks:** small panels showing information, placed in the sidebar dashboard, a floating panel, the row above the message box, or the status line. You edit the layout in place: preset grids, or Free to put blocks anywhere.
 
@@ -29,7 +28,7 @@ There is nothing else to set up. The first time Claude uses one of the plugin's 
 
 - **Ask Claude.** "Use the Fjord theme", "make a theme from teal", "give me the aurora background", "add a block with my weekly usage in the status line", "put my open PRs for this repo in the dashboard".
 - **`/customize`** opens the Theme studio as its own block in the conversation:
-  - **Looks**, the first switch under the banner: a gallery of whole moods. Press one and the theme, background, type and sound change together; Undo brings back what you had.
+  - **Looks**, the first switch under the banner: a gallery of whole moods. Press one and the theme, background and type change together; Undo brings back what you had.
   - a gallery of cards, each a small picture of the app in that theme. Click anywhere on a card and the whole app changes at once. The theme in use has a ✓ and a frame in its colour.
   - **App default**, the first card, takes the theme's colours off and keeps your background, font and size.
   - **Undo** steps back (up to 20 changes). **Surprise me** picks a theme you haven't used lately.

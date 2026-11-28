@@ -6,7 +6,7 @@ import { SCENES } from '../hooks/scenes'
 import type { Look } from '../types'
 import { openStudio, start, world } from './helpers'
 
-// Looks: a whole mood in one press — theme, background, type and sound together.
+// Looks: a whole mood in one press — theme, background and type together.
 
 type Ui = Awaited<ReturnType<typeof openStudio>>
 const lookKeys = async (ui: Ui) => (await ui.findAll({ type: 'Button' })).map(b => b.key ?? '').filter(k => k.startsWith('look:'))
@@ -21,7 +21,7 @@ test('every look is a valid look with a real background, and the names are uniqu
   }
 })
 
-test('the studio has a Looks view, and pressing a look sets theme, background, type and sound at once', async ($, on) => {
+test('the studio has a Looks view, and pressing a look sets theme, background and type at once', async ($, on) => {
   const { stored, seen } = world(on, { look: { v: 1, preset: 'paper' } })
   await start($)
   const ui = await openStudio($, { columns: 130 })
@@ -33,9 +33,8 @@ test('the studio has a Looks view, and pressing a look sets theme, background, t
   const rainy = LOOKS.find(l => l.id === 'rainy-evening')!
   await ui.press({ key: 'look:rainy-evening' })
   expect(stored.look).toEqual(rainy.look)
-  const args = seen.at(-1)?.args as { backdrop?: { scene?: string }; sound?: { ambience?: unknown }; style?: unknown }
+  const args = seen.at(-1)?.args as { backdrop?: { scene?: string }; style?: unknown }
   expect(args.backdrop?.scene).toBe('ccc-live-rainglass')
-  expect(args.sound?.ambience).toBeDefined()
   expect(args.style).toEqual(rainy.look.style)
   // The look in use is marked.
   expect((await ui.find({ key: 'look:rainy-evening' }))?.text).toContain('✓')

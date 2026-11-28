@@ -326,7 +326,7 @@ export function registerStudio(on: On): void {
         <Text dimColor>
           {notice ??
             (view === 'looks'
-              ? 'Press a look: theme, background, type and sound change together. Turn sound on with the speaker in the title bar.'
+              ? 'Press a look: theme, background and type change together.'
               : bg
                 ? 'Press a background: it shows behind the whole app.'
                 : 'Press a theme: it applies to the whole app at once.')}

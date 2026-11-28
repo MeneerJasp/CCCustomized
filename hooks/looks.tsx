@@ -5,8 +5,8 @@ import { cover } from './cover'
 import { SCENES } from './scenes'
 import { changeLook, note, say } from './studio-state'
 
-// Looks: a whole mood in one press. Each sets a theme, a background (whose sound comes with it, see sounds.ts) and
-// the conversation's type together, chosen to belong to each other. Undo steps back to the whole look before.
+// Looks: a whole mood in one press. Each sets a theme, a background and the conversation's type together, chosen to
+// belong to each other. Undo steps back to the whole look before.
 
 type LookCard = { id: string; name: string; tag: string; look: Look }
 
@@ -78,7 +78,7 @@ export async function looksView(
   }
   const gallery = (
     <Box key="look-gallery" flexDirection="column" gap={1}>
-      {!opts.canDraw && <Text dimColor>Each look sets the theme, background, type and sound together. Backgrounds show in the desktop and phone apps.</Text>}
+      {!opts.canDraw && <Text dimColor>Each look sets the theme, background and type together. Backgrounds show in the desktop and phone apps.</Text>}
       {rows.map((row, i) => (
         <Box key={`look-row:${i}`} flexDirection="row" gap={1}>
           {row.map(card)}
@@ -87,5 +87,5 @@ export async function looksView(
     </Box>
   )
   const name = LOOKS.find(l => l.id === current)?.name ?? 'No look in use'
-  return { gallery, canFold, total: LOOKS.length, name, subtitle: `${name} · ${LOOKS.length} looks: theme, background, type and sound in one press` }
+  return { gallery, canFold, total: LOOKS.length, name, subtitle: `${name} · ${LOOKS.length} looks: theme, background and type in one press` }
 }
