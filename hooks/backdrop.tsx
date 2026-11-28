@@ -56,6 +56,7 @@ export function registerBackdrop(on: On): void {
       if (scene === 'ccc-live-embers') return <Shader module="./shaders/embers.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-smoke') return <Shader module="./shaders/smoke.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-dots') return <Shader module="./shaders/dots.ts" values={values}>{picture}</Shader>
+      if (scene === 'ccc-live-lilies') return <Shader module="./shaders/lilies.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-custom') return <Shader module="./shaders/custom.ts" values={values}>{picture}</Shader>
     }
     return picture

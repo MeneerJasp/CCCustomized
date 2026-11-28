@@ -764,6 +764,80 @@ function pixels(): string {
 // ── Drawings made for a Live background ─────────────────────────────────────────────────────────────
 
 /** A pool: tiles under clear water, soft light drifting over them. */
+/**
+ * Spider lilies at night, the still drawing under the GPU scene (and the phone's picture): crowns of curled petals
+ * with long whiskers arching up, in white, pink and crimson, swaying slowly, petals drifting down. Clusters keep
+ * to the sides, clear of the middle and the foot.
+ */
+function lilies(id: string): string {
+  const k = sceneKit(
+    id,
+    {
+      dark: { sky0: '#1c0c10', sky1: '#070304', stem: '#3c4a35', white: '#efe8e3', pink: '#e2a7ab', red: '#c0121f', stamen: '#e9ddd8', anther: '#a30f1b', mist: '#a40d1a' },
+      light: { sky0: '#faf5f1', sky1: '#ebe1da', stem: '#6f7f61', white: '#ffffff', pink: '#e9a3a8', red: '#c0121f', stamen: '#b9a49c', anther: '#b3121e', mist: '#e5b9bc' },
+    },
+    319,
+  )
+  const s = sky(k)
+  const r = (v: number) => Math.round(v)
+  // A petal along +x and a stamen arching up, turned and placed by hand: no <use>, which a background can't hold.
+  const petal = (x: number, y: number, deg: number, len: number, tilt: number) => {
+    const a = (deg * Math.PI) / 180, c = Math.cos(a), sn = Math.sin(a)
+    const pt = (px: number, py: number) => `${r(x + (px * c - py * sn) * len)},${r(y + (px * sn + py * c) * len * tilt)}`
+    return `M${pt(2, -4)}C${pt(16, -13)} ${pt(32, -14)} ${pt(46, -19)}C${pt(57, -24)} ${pt(62, -10)} ${pt(51, -7)}C${pt(37, -1)} ${pt(19, 6)} ${pt(3, 5)}Z`
+  }
+  const blooms: [number, number, number][] = [
+    [170, 420, 1.2], [300, 310, 1], [100, 600, 1.05], [390, 480, 0.8],
+    [1420, 370, 1.15], [1300, 480, 0.9], [1530, 570, 1], [1240, 310, 0.75],
+  ]
+  const shades = ['white', 'pink', 'red', 'white', 'pink', 'red', 'red', 'white']
+  let stems = '', heads = '', stamens = '', anthers = ''
+  blooms.forEach(([x, y, sc], i) => {
+    const bend = k.between(-30, 30)
+    stems += `M${x},${r(y + 6 * sc)}C${r(x + bend)},${r(y + 200)} ${r(x - bend * 0.6)},860 ${r(x + bend * 0.3)},1020`
+    const tilt = k.between(0.6, 0.75)
+    let d = ''
+    for (let f = 0; f < 3; f++) {
+      const fa = f * 120 + k.between(0, 30)
+      const fx = Math.cos((fa * Math.PI) / 180) * 12 * sc, fy = Math.sin((fa * Math.PI) / 180) * 12 * sc * tilt
+      for (let j = 0; j < 6; j++) d += petal(x + fx, y + fy, fa + (j - 2.5) * 34 + k.between(-7, 7), sc * k.between(0.8, 1.05), tilt)
+    }
+    for (let j = 0; j < 12; j++) {
+      const deg = -40 - k.between(0, 100)
+      const len = sc * k.between(95, 140)
+      const a = (deg * Math.PI) / 180
+      const ex = r(x + Math.cos(a) * len), ey = r(y + Math.sin(a) * len)
+      const cx = r(x + Math.cos(a) * len * 0.3), cy = r(y + Math.sin(a) * len * 0.9)
+      stamens += `M${x},${y}Q${cx},${cy} ${ex},${ey}`
+      anthers += `M${ex - 3},${ey}a3,1.8 0 1,0 6,0a3,1.8 0 1,0 -6,0`
+    }
+    heads += `<g ${k.c('sway')} style="animation-delay:-${i * 2.3}s"><path ${k.f(shades[i]!)} d="${d}"/></g>`
+  })
+  let drifts = ''
+  for (let i = 0; i < 14; i++) {
+    const x = k.int(80, 1520), sc = k.between(0.35, 0.6)
+    drifts += `<g ${k.c('fall')} style="animation-duration:${k.int(18, 30)}s;animation-delay:-${k.int(0, 29)}s"><path ${k.f(i % 3 ? 'white' : 'red')} opacity="0.8" d="${petal(x, -40, k.int(0, 359), sc, 1)}"/></g>`
+  }
+  const rules =
+    ownMiddle(k, 'sway') +
+    k.move('lean', 'rotate(-1.8deg)', 'rotate(1.8deg)') +
+    k.play('sway', 'lean', 16, ALT) +
+    k.move('drop', 'translate(0px,0px)', 'translate(-120px,1080px)') +
+    `.${k.n('fall')}{animation-name:${k.n('drop')};animation-timing-function:linear;animation-iteration-count:infinite}` +
+    k.fade('breathe', 0.55, 1) +
+    k.play('mist', 'breathe', 26, ALT)
+  const defs = s.defs + glow(k, 'glow', 'mist', 0.32)
+  const body =
+    s.body +
+    `<g ${k.c('mist')}><ellipse cx="230" cy="470" rx="420" ry="360" fill="${k.url('glow')}"/><ellipse cx="1400" cy="450" rx="430" ry="360" fill="${k.url('glow')}"/></g>` +
+    `<path ${k.k('stem')} fill="none" stroke-width="2.2" stroke-linecap="round" d="${stems}"/>` +
+    `<path ${k.k('stamen')} fill="none" stroke-width="1.1" stroke-linecap="round" opacity="0.9" d="${stamens}"/>` +
+    `<path ${k.f('anther')} d="${anthers}"/>` +
+    heads +
+    drifts
+  return k.svg(rules, defs, body)
+}
+
 function pool(id: string): string {
   const k = sceneKit(
     id,
@@ -854,6 +928,7 @@ export const BACKGROUNDS: BgEntry[] = [
   live('embers', 'embers', 'Embers', 'Sparks rising from a fire and cooling as they climb; your pointer fans them, a click throws more', drift('live-embers')),
   live('smoke', 'smoke', 'Smoke', 'Smoke rising and curling like real smoke; your pointer pushes the air, a click blows a puff', silk('live-smoke')),
   live('dots', 'dots', 'Magnetic dots', 'A grid of dots on springs that your pointer pulls like a magnet; a click sends a wave through them', dotGrid('live-dots')),
+  live('lilies', 'lilies', 'Spider lilies', 'Spider lilies in the dark, bleeding slowly from white to crimson; your pointer blows through them like wind, a click scatters their petals', lilies('live-lilies')),
   scene('aurora', 'Northern lights', 'nature', 'Slow northern lights over a starry sky', aurora()),
   scene('tide', 'Tide', 'nature', 'Slow wave lines rolling across calm water', tide()),
   scene('rain', 'Soft rain', 'nature', 'Thin lines of rain falling softly', rain()),

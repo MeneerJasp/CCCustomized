@@ -23,6 +23,7 @@ export const LOOKS: readonly LookCard[] = [
   { id: 'lava-lounge', name: 'Lava lounge', tag: 'slow warm wax, deep bass', look: { v: 1, preset: 'plum', backdrop: { scene: 'ccc-live-metaballs' }, style: { Text: { fontFamily: ['sans'], fontSize: 15, lineHeight: 23 }, ...bubble(22) } } },
   { id: 'still-pool', name: 'Still pool', tag: 'light on the water', look: { v: 1, preset: 'lagoon', backdrop: { scene: 'ccc-live-caustics' }, style: { Text: { fontFamily: ['sans'], fontSize: 15, lineHeight: 24 }, ...bubble(18) } } },
   { id: 'seaside', name: 'Seaside', tag: 'waves rolling in', look: { v: 1, preset: 'denim', backdrop: { scene: 'ccc-live-tide' }, style: { ...serif, ...bubble(14) } } },
+  { id: 'spider-lilies', name: 'Spider lilies', tag: 'white blooms bleeding to crimson', look: { v: 1, preset: 'rosewood', backdrop: { scene: 'ccc-live-lilies' }, style: { ...serif, ...bubble(10) } } },
   { id: 'neon-arcade', name: 'Neon arcade', tag: 'a synth sunset, typed in mono', look: { v: 1, preset: 'grape', backdrop: { scene: 'ccc-synthwave' }, style: { Text: { fontFamily: ['mono'], fontSize: 14, lineHeight: 21 }, Heading: { fontFamily: ['mono'] }, ...bubble(2) } } },
 ]
 
