@@ -6,6 +6,7 @@ import { themeById, themeColors, THEMES } from './library'
 import { themeFromColor } from './palette'
 import { checkSceneSvg, MAX_SVG, SCENES } from './scenes'
 import { err, ok, type Result } from './result'
+import { soundFor } from './sounds'
 
 // Hand-written walker over the look shape: every value from outside (Claude, a mod, the store) passes here
 // before it can reach $.theme. Each error names the dotted path and what is allowed there.
@@ -312,7 +313,8 @@ export function buildTheme(look: Look): Result<{ args: ThemeSetArgs; warnings: s
     args.backdrop = 'scene' in b ? { scene: b.scene, ...(b.glass !== undefined ? { glass: b.glass } : {}) } : b
   }
   if (full.style) args.style = full.style
-  if (full.sound) args.sound = full.sound
+  // Every look has sound: the cues, and its background's ambience; a sound of its own wins.
+  args.sound = full.sound ?? soundFor(full.backdrop)
   if (full.overrideColorScheme) args.overrideColorScheme = full.overrideColorScheme
   return ok({ args: args as ThemeSetArgs, warnings })
 }
