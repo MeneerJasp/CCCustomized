@@ -9,7 +9,9 @@ import type { Buffer, Pixel } from 'claude-code/shader'
 // from its heart; a crimson mist breathes behind the clusters, and white and crimson petals drift down and tumble,
 // fewer over the middle. Shader space is y up. The pointer is a breath of wind: blooms near it lean and sway away (a
 // spring holds each head, so its stem bends from the root) and the falling petals are blown aside. A press sends a
-// gust ring outward that scatters the petals and bows the blooms it passes; all is settled within 1.5 s. Light or
+// gust ring outward that scatters the petals and bows the blooms it passes; all is settled within 2 s. A breeze rolls
+// across the field in gusts; near the pointer heads swing hard and nod, stamens flutter, petals swirl round it and
+// a sweep brushes the flowers along; a soft light follows it. Light or
 // dark follows the drawing beneath, read at its top-left corner. Quality: Medium four florets a bloom and no back row,
 // High six florets of six stamens and a style, with the back row, Ultra high seven florets with an extra stamen,
 // finer petal detail and a near layer of out-of-focus petals. Colours turn over tens of seconds and petals fade in,
@@ -85,26 +87,31 @@ const sway: Buffer = buffer({ size: [20, 1], float: 32 }, p => {
   const k = min(dt, 0.05)
   const t = time + clock.at(vec2(0)).x
   const reach = 1 - 0.5 * step(9.5, b)
-  const wind = vec2(vec2(sin(t * 0.9 + b * 1.7) + 0.5 * sin(t * 1.7 + b * 0.6), 0.3 * sin(t * 1.3 + b)) * (L * (0.05 + 0.16 * v.busy)))
-  let force = vec2((wind - off) * 30 - vel * 4.4)
+  // A breeze that rolls across the field from left to right in gusts, stronger while Claude works.
+  const across = r.x / size.x
+  const wind = vec2(
+    vec2(sin(t * 0.9 - across * 5 + b * 0.7) + 0.6 * sin(t * 1.9 - across * 9 + b * 1.3) + 0.35 * sin(t * 3.1 + b * 2.1), 0.25 * sin(t * 1.3 + b)) *
+      (L * (0.16 + 0.42 * v.busy)),
+  )
+  let force = vec2((wind - off) * 26 - vel * 3.2)
   for (const q of pointers) {
     const there = 1 - smoothstep(0, 0.3, q.gone)
     const d = vec2(r.xy + off - q.at)
     const dd = dot(d, d)
     const dist = sqrt(dd) + 1
     const away = vec2(d / dist)
-    const near = exp(-dd / (2 * 170 * 170)) * there * reach
-    // A breath of wind: it leans away from the pointer, and is dragged along by a sweep.
-    force = vec2(force + away * (L * 21 * near))
-    vel = vec2(mix(vel, vec2((q.at - q.was) / max(dt, 0.001) * 0.3), min(near * k * 3, 1)))
+    const near = exp(-dd / (2 * 260 * 260)) * there * reach
+    // A breath of wind: it leans hard away from the pointer, and a sweep brushes it along like a hand.
+    force = vec2(force + away * (L * 60 * near))
+    vel = vec2(mix(vel, vec2((q.at - q.was) / max(dt, 0.001) * 0.55), min(near * k * 8, 1)))
     // A press sends a gust ring outward that bows it as it passes.
-    const edge = dist - q.age * 650
-    const gust = exp(-(edge * edge) / (2 * 70 * 70)) * exp(-q.age * 1.8) * (1 - smoothstep(1, 1.5, q.age)) * q.down * reach
-    force = vec2(force + vec2(away + vec2(0, -0.6)) * (L * 30 * gust))
+    const edge = dist - q.age * 700
+    const gust = exp(-(edge * edge) / (2 * 90 * 90)) * exp(-q.age * 1.4) * (1 - smoothstep(1.4, 2, q.age)) * q.down * reach
+    force = vec2(force + vec2(away + vec2(0, -0.5)) * (L * 110 * gust))
   }
   vel = vec2(vel + force * k)
   off = vec2(off + vel * k)
-  return vec4(vec2(off * min(1, 0.9 * L / max(length(off), 0.001))), vel)
+  return vec4(vec2(off * min(1, 2.4 * L / max(length(off), 0.001))), vel)
 })
 
 /** How red bloom `seed` is at `t` along a petal: the red creeps out from its heart and back over 30 to 40 s. */
@@ -191,7 +198,8 @@ function head(vertex: number, i: number, row: number, aa: number) {
     const a0 = 0.1 + 0.15 * he
     const c = 0.85 + 0.55 * fract(he * 9.1)
     const bend = vec2(arc(a0, c, t))
-    const flutter = len * 0.03 * t * t * sin((time + clock.at(vec2(0)).x) * (1.8 + fract(he * 3.3)) + he * 30) * (1 + 2 * v.busy)
+    const blown = min(length(vec2(sway.at(vec2(b, 0)).zw)) / max(L * 4, 1), 1)
+    const flutter = len * 0.03 * t * t * sin((time + clock.at(vec2(0)).x) * (1.8 + fract(he * 3.3) + 4 * blown) + he * 30) * (1 + 2 * v.busy + 3 * blown)
     at = vec3(base + vec3(d * bend.x + e * bend.y) * len + u1 * flutter)
     along = vec3(d * cos(a0 + c * t) + e * sin(a0 + c * t))
     const anther = (1 - style) * step(0.95, t)
@@ -201,7 +209,7 @@ function head(vertex: number, i: number, row: number, aa: number) {
     colour = vec3(mix(colour, vec3(mix(vec3(0.36, 0.02, 0.04), vec3(0.42, 0.04, 0.05), light)), anther))
   }
   // Seen a little from above: the ring of florets flattens; the head nods the way it is blown.
-  const lean = -off.x / (L * 7)
+  const lean = -off.x / (L * 3.5)
   const cl = cos(lean)
   const sl = sin(lean)
   const flat = vec2(at.x, at.y * 0.91 - at.z * 0.42)
@@ -287,25 +295,29 @@ const nearStems = shapes({ count: 28, instances: 10, cover: 0.06, draw: 'strip',
 const nearHeads = shapes({ count: 28, instances: 980, cover: 1.5, draw: 'strip', into: near, blend: 'over' }, (vertex, i) => head(vertex, i, 0, px), s => petal(s.a, s.b))
 
 // A coarse field, a texel every dozen points: xy how far the pointer and a press blow the falling petals aside
-// (screen heights), z the crimson mist behind the clusters, breathing slowly, w the vignette.
+// (screen heights), z the crimson mist behind the clusters, breathing slowly, w the light that follows the pointer.
 const air: Buffer = buffer({ scale: 0.08, float: 16 }, p => {
   const aspect = size.x / size.y
   const st = vec2(p.point / size.y)
   let push = vec2(0)
+  let lamp = 0
   for (const q of pointers) {
     const dq = vec2(st - vec2(q.where.x * aspect, q.where.y))
-    push = vec2(push + dq * (0.35 * exp(-dot(dq, dq) / 0.02) * (1 - smoothstep(0, 0.3, q.gone)) * (1 - q.down)))
+    const there = 1 - smoothstep(0, 0.3, q.gone)
+    lamp = lamp + exp(-dot(dq, dq) / 0.02) * there
+    const close = exp(-dot(dq, dq) / 0.05) * there
+    push = vec2(push + vec2(dq * 0.9 + vec2(-dq.y, dq.x) * 0.6) * close)
+    push = vec2(push + vec2((q.at - q.was) / max(dt, 0.001) / size.y) * (0.06 * close))
     const dd = length(dq)
     const edge = dd - q.age * 0.9
-    push = vec2(push + dq * (0.06 / (dd + 0.001) * exp(-(edge * edge) / 0.006) * exp(-q.age * 2) * (1 - smoothstep(1, 1.5, q.age)) * q.down))
+    push = vec2(push + dq * (0.16 / (dd + 0.001) * exp(-(edge * edge) / 0.012) * exp(-q.age * 1.6) * (1 - smoothstep(1.4, 2, q.age)) * q.down))
   }
   const u = min(1, 0.62 * aspect)
   const dl = vec2(vec2(st - vec2(0.18 * u, 0.66)) * vec2(1, 1.5))
   const dr = vec2(vec2(st - vec2(aspect - 0.18 * u, 0.66)) * vec2(1, 1.5))
   const spread = 0.07 * u * u + 0.02
   const mist = exp(-dot(dl, dl) / spread) * (0.8 + 0.2 * sin(time * 0.21)) + exp(-dot(dr, dr) / spread) * (0.8 + 0.2 * sin(time * 0.17 + 2))
-  const vq = vec2(vec2(p.uv - 0.5) * vec2(1, 1.15))
-  return vec4(push, mist, dot(vq, vq) * 1.6)
+  return vec4(push, mist, lamp)
 })
 
 /** One layer of falling petals, premultiplied: k 0 far and small, 1 nearer, 2 nearest and soft (Ultra high). */
@@ -368,10 +380,12 @@ export default shader({
       const ck = clock.at(vec2(0))
       const light = ck.z
       const a = air.sample(p.uv)
+      const vq = vec2(vec2(p.uv - 0.5) * vec2(1, 1.15))
+      const vignette = dot(vq, vq) * 1.6
       // The night, deep red near black; or a pale warm dawn in light mode; and the mist behind the clusters.
       const top = vec3(mix(vec3(0.03, 0.008, 0.014), vec3(0.985, 0.957, 0.94), light))
       const bottom = vec3(mix(vec3(0.085, 0.016, 0.022), vec3(0.955, 0.885, 0.865), light))
-      let colour = vec3(vec3(mix(bottom, top, p.uv.y)) * (1 - mix(0.55, 0.12, light) * a.w))
+      let colour = vec3(vec3(mix(bottom, top, p.uv.y)) * (1 - mix(0.55, 0.12, light) * vignette))
       const tint = vec3(mix(vec3(0.42, 0.03, 0.06), vec3(0.93, 0.66, 0.67), light))
       colour = vec3(mix(vec3(colour + tint * (a.z * 0.55)), vec3(mix(colour, tint, a.z * 0.45)), light))
       // Back to front: far petals, the soft back row, the front row with its glow, nearer petals.
@@ -383,8 +397,10 @@ export default shader({
       const front = near.sample(p.uv)
       const glow = vec3(near.sample(p.uv, 4).rgb)
       colour = vec3(colour * (1 - front.a) + vec3(front.rgb) + glow * (0.35 * (1 - light)))
+      // A soft light follows the pointer through the field, like a lantern carried among the flowers.
+      colour = vec3(colour + vec3(mix(vec3(0.5, 0.18, 0.16), vec3(0.12, 0.05, 0.04), light)) * (a.w * 0.35))
       // A low mist where the stems rise from the ground.
-      colour = vec3(mix(colour, bottom * (1 - mix(0.55, 0.12, light) * a.w), (1 - smoothstep(0, 0.3, p.uv.y)) * 0.55))
+      colour = vec3(mix(colour, bottom * (1 - mix(0.55, 0.12, light) * vignette), (1 - smoothstep(0, 0.3, p.uv.y)) * 0.55))
       const drift = petals(p, 1, px)
       colour = vec3(colour * (1 - drift.a) + vec3(drift.rgb))
       const close = blur.sample(p.uv)
