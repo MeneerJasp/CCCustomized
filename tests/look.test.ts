@@ -137,7 +137,7 @@ const PHOTO_SVG = '<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" w
 
 test('a converted photo is frosted in a neutral dark, not the theme colour, unless the look names a glass', () => {
   const photo = buildTheme({ v: 1, preset: 'plum', backdrop: { scene: 'ccc-custom', svg: PHOTO_SVG } })
-  expect(photo).toMatchObject({ ok: true, value: { args: { backdrop: { scene: 'ccc-custom', glass: { blur: 8, tint: '#101113', opacity: 0.6 } } } } })
+  expect(photo).toMatchObject({ ok: true, value: { args: { backdrop: { scene: 'ccc-custom', glass: { blur: 0, tint: '#101113', opacity: 0.6 } } } } })
   const named = buildTheme({ v: 1, backdrop: { scene: 'ccc-custom', svg: PHOTO_SVG, glass: { blur: 20 } } })
   expect(named).toMatchObject({ ok: true, value: { args: { backdrop: { glass: { blur: 20 } } } } })
   const drawn = buildTheme({ v: 1, backdrop: { scene: 'ccc-custom', svg: '<svg xmlns="http://www.w3.org/2000/svg"><rect width="9" height="9"/></svg>' } })

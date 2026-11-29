@@ -10,9 +10,10 @@ import { err, ok, type Result } from './result'
 /**
  * How the app frosts its panels over a converted photo, unless the look names a glass: a neutral dark, so the photo
  * keeps its own colours behind the conversation (the default, the theme's panel colour, laid a plum or teal fog over
- * it), and a lighter blur than the default 16, so it still reads as the photo. Light text stays readable over its sky.
+ * it), and no blur: the photo's detail is a texel or two across, and even a blur of 8 smeared the middle of it (where
+ * the conversation sits) into a soft glow. The tint alone keeps light text readable over it.
  */
-const PHOTO_GLASS = { blur: 8, tint: '#101113', opacity: 0.6 }
+const PHOTO_GLASS = { blur: 0, tint: '#101113', opacity: 0.6 }
 
 // Hand-written walker over the look shape: every value from outside (Claude, a mod, the store) passes here
 // before it can reach $.theme. Each error names the dotted path and what is allowed there.
