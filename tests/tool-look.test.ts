@@ -101,6 +101,48 @@ test('a bad look is refused with its field, and the old one stays', async ($, on
   expect(stored.look).toEqual({ v: 1, preset: 'ocean' })
 })
 
+// A pretend disk for $.fs: what was read is listed, so a test can say a file was never opened. The engine hands
+// the hooks the platform's spelling of a path (backslashes on Windows), so paths are compared with forward slashes.
+const disk = (on: On, files: Record<string, string>) => {
+  const opened: string[] = []
+  const at = (e: unknown) => (e as { path: string }).path.replace(/\\/g, '/')
+  on('fs.stat', (_, e) => {
+    const text = files[at(e)]
+    if (text === undefined) throw new Error('ENOENT')
+    return { value: { kind: 'file', size: text.length, mtimeMs: 0, isLink: false } } as never
+  })
+  on('fs.read', (_, e) => {
+    opened.push(at(e))
+    return { value: files[at(e)] } as never
+  })
+  return opened
+}
+const PHOTO = '<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg"><g id="ccc-photo"><rect width="320" height="200" fill="#336699"/></g></svg>'
+
+test('a converted photo is given as a file: the tool reads it, applies it and keeps it in My backgrounds', async ($, on) => {
+  const { stored } = engine(on)
+  const opened = disk(on, { 'C:/photos/background.svg': PHOTO })
+  await start($)
+  const ran = await look($, { action: 'set', look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Landscape', svgFile: 'C:/photos/background.svg' } } })
+  expect(ran.isError).toBeUndefined()
+  expect(opened).toEqual(['C:/photos/background.svg'])
+  expect(stored.look).toMatchObject({ backdrop: { scene: 'ccc-custom', name: 'Landscape', svg: PHOTO } })
+  expect(stored.myScenes).toEqual([{ id: 'my-1', name: 'Landscape', svg: PHOTO }])
+})
+
+test('only .svg files are read, a missing one is named, and a drawing that is not pure vector is refused', async ($, on) => {
+  const { stored } = engine(on, { look: { v: 1, preset: 'ocean' } })
+  const opened = disk(on, { 'C:/keys/id_rsa': 'secret', 'C:/photos/bad.svg': '<svg viewBox="0 0 1 1"><image width="1" height="1"/></svg>' })
+  await start($)
+  const set = (backdrop: Record<string, unknown>) => look($, { action: 'set', look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'X', ...backdrop } } })
+  expect(await set({ svgFile: 'C:/keys/id_rsa' })).toMatchObject({ isError: true, result: expect.stringContaining('.svg file') })
+  expect(await set({ svgFile: 'C:/photos/gone.svg' })).toMatchObject({ isError: true, result: expect.stringContaining('no file at C:/photos/gone.svg') })
+  expect(await set({ svgFile: 'C:/photos/bad.svg', svg: PHOTO })).toMatchObject({ isError: true, result: expect.stringContaining('not both') })
+  expect(await set({ svgFile: 'C:/photos/bad.svg' })).toMatchObject({ isError: true, result: expect.stringContaining('<image>') })
+  expect(opened).toEqual(['C:/photos/bad.svg'])
+  expect(stored.look).toEqual({ v: 1, preset: 'ocean' })
+})
+
 test('a palette Desktop would not paint is refused and nothing is stored', async ($, on) => {
   const { stored } = engine(on)
   await start($)
