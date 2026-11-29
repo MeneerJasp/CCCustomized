@@ -78,6 +78,8 @@ export async function savePack($: EngineInterface, svg: string, full: FullPhoto)
   }
   await $.fs.write(fileOf(dir, id, k), piece)
   kept.set(id, full)
+  // The engine keeps the backdrop it drew; the same photo applied again is no change to it, so ask for a redraw.
+  $.ui.invalidate('ui.render')
   return true
 }
 

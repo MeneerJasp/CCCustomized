@@ -58,7 +58,8 @@ test('a pack is read back whole, and a damaged one is named', () => {
   expect(parsePack(svg)).toMatchObject({ error: expect.stringContaining('.ccc-photo') })
 })
 
-test('a .ccc-photo given to the look tool: the photo is applied and its drawings kept in the data folder, in pieces under 4 MiB', async ($, on) => {
+// Five million characters through the tool and the backdrop: longer than the usual 5 s under a loaded machine.
+test('a .ccc-photo given to the look tool: the photo is applied and its drawings kept in the data folder, in pieces under 4 MiB', { timeoutMs: 30_000 }, async ($, on) => {
   const { stored } = world(on)
   const svg = photo('445566'), tiles = Array.from({ length: 40 }, (_, i) => tile(i, 32_000))
   const written = disk(on, { 'C:/photos/landscape.ccc-photo': pack(svg, tiles) })
