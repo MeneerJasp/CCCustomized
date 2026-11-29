@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { loadLook, mergeLook, validateLook } from '../hooks/look'
+import { buildTheme, loadLook, mergeLook, validateLook } from '../hooks/look'
 
 const SAMPLE_LOOK = {
   v: 1,
@@ -130,4 +130,16 @@ test('shadows use the app ranges: x and y -16 to 16, blur 0 to 32', () => {
 test('a style over 65536 characters is refused, naming style', () => {
   const heavy = { backgroundColor: '#ffffff', fill: { vector: { note: 'x'.repeat(19_900) } } }
   expect(validateLook({ v: 1, style: { UserMessage: [heavy, heavy, heavy, heavy] } })).toMatchObject({ ok: false, error: expect.stringContaining('style') })
+})
+
+// A converted photo: its cells and the strip of detail tools/photo-to-background.html draws.
+const PHOTO_SVG = '<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" width="100%" height="89%" viewBox="0 0 128 80"><rect width="128" height="80" fill="#336699"/></svg><svg id="ccc-data" y="89%" width="100%" height="11%" viewBox="0 0 255 24"><rect width="255" height="24"/></svg></svg>'
+
+test('a converted photo is frosted in a neutral dark, not the theme colour, unless the look names a glass', () => {
+  const photo = buildTheme({ v: 1, preset: 'plum', backdrop: { scene: 'ccc-custom', svg: PHOTO_SVG } })
+  expect(photo).toMatchObject({ ok: true, value: { args: { backdrop: { scene: 'ccc-custom', glass: { blur: 8, tint: '#101113', opacity: 0.6 } } } } })
+  const named = buildTheme({ v: 1, backdrop: { scene: 'ccc-custom', svg: PHOTO_SVG, glass: { blur: 20 } } })
+  expect(named).toMatchObject({ ok: true, value: { args: { backdrop: { glass: { blur: 20 } } } } })
+  const drawn = buildTheme({ v: 1, backdrop: { scene: 'ccc-custom', svg: '<svg xmlns="http://www.w3.org/2000/svg"><rect width="9" height="9"/></svg>' } })
+  expect(drawn.ok && drawn.value.args.backdrop).toEqual({ scene: 'ccc-custom' })
 })
