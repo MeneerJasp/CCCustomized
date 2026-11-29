@@ -1,13 +1,14 @@
 // cccustomized ccc6c6dd5f062a9
-import { abs, buffer, clamp, cos, dot, dt, exp, first, floor, fract, int, length, max, min, mix, normalize, picture, PI, pointers, scene, shader, signed, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { abs, buffer, clamp, cos, dot, dt, exp, first, floor, fract, int, length, max, min, mix, normalize, picture, PI, pointers, scene, shader, signed, sin, size, smoothstep, step, time, unsigned, values, vec2, vec3, vec4 } from 'claude-code/shader'
 import type { Buffer } from 'claude-code/shader'
 
 // Your photo, live. The app takes no pictures, so tools/photo-to-background.html redraws a photo as a grid of
-// 320 x 200 coloured cells over the window, and packs what the cells miss into a thin strip along its bottom: the
+// 128 x 80 coloured cells over the window, and packs what the cells miss into a thin strip along its bottom: the
 // brightness of the photo at 640 x 400, as 8 x 8 blocks of cosines (as JPEG keeps a photo), drawn as bytes of colour.
 // Here both are read back once, when the window opens or changes size: the cells smoothed into a photo again
-// (Catmull-Rom, the way photo editors enlarge), the cosines found, turned back into detail and added. A row of the
-// strip that did not read back (its check fails, in a very small window) adds no detail; the photo stays, softer.
+// (Catmull-Rom, the way photo editors enlarge), the cosines found, turned back into detail, its block seams smoothed,
+// and added; a fine grain keeps the enlargement from looking smeared. A row of the strip that did not read back (its
+// check fails, in a very small window) adds no detail; the photo stays, softer.
 // Then it is brought to life: it sits a little deeper than the window and shifts with the pointer, the lower part
 // (nearer) more than the top (farther), as if seen through glass; slow cloud shadows drift over it (Medium up); its
 // brightest parts glow and breathe (High up); a soft light follows the pointer; a press sends a ripple through it,
@@ -18,19 +19,19 @@ const v = values({ q: [0, 4], busy: [0, 1] })
 
 // Must match tools/photo-to-background.html.
 /** The converter's grid of cells. */
-const W = 320
-const H = 200
+const W = 128
+const H = 80
 /** The detail's grid, and its 8 x 8 blocks. */
 const DW = 640
 const DH = 400
 const BW = 80
 const BH = 50
-/** The strip's share of the window's height, along its bottom; the photo covers the rest. */
-const STRIP = 0.06
-/** The strip: 10 rows of 3 segments, each 85 cells of three bytes, its last byte a check on the rest. */
-const ROWS = 10
+/** The strip: 20 rows of 3 segments, each 85 cells of three bytes, its last byte a check on the rest. */
+const ROWS = 20
 const COLS = 3
-const SEGS = 30
+const SEGS = 60
+/** The strip's share of the window's height, along its bottom (0.45% a row); the photo covers the rest. */
+const STRIP = 0.09
 const CELLS = 85
 const PAYLOAD = 254
 /** Bit offsets in the bytes: the step, each class's widths (16 classes, 3 bits a cosine), each block's class (4 bits), the cosines. */
@@ -190,12 +191,36 @@ const across: Buffer = buffer({ size: [DW, DH], float: 16, filter: 'nearest', on
 })
 
 /** The detail: what the cells miss of the photo's brightness, 0 to 1 a step, y up. */
-const detail: Buffer = buffer({ size: [DW, DH], float: 16, filter: 'linear', once: true }, p => {
+const blocky: Buffer = buffer({ size: [DW, DH], float: 16, filter: 'nearest', once: true }, p => {
   const y = DH - 1 - p.cell.y
   const y0 = over(y, 8) * 8
   let r = 0
   for (let k = 0; k < 8; k++) r = r + basis(k, y - y0) * across.at(vec2(p.cell.x, DH - 1 - y0 - k)).r
   return vec4(r / 255, 0, 0, 1)
+})
+
+/**
+ * One texel with the block seam nearest it along `dir` (texels, y up) smoothed: `k` is its place in its block, 0 to
+ * 7, counted the way the blocks are packed. The two texels either side of a seam move toward each other where the
+ * step is under three steps q (the codec's), and a real edge stays.
+ */
+function seam(b: Buffer, cell: vec2, k: number, dir: vec2): number {
+  const toP0 = k < 3.5 ? -1 - k : 7 - k
+  const step0 = b.at(vec2(cell + dir * (toP0 + 1))).r - b.at(vec2(cell + dir * toP0)).r
+  const q = (byteAt(0) * 256 + byteAt(1)) / 256 / 255
+  const pull = k > 6.5 ? 0.375 : k < 0.5 ? -0.375 : k > 5.5 ? 0.125 : k < 1.5 ? -0.125 : 0
+  return b.at(cell).r + step0 * pull * max(0, 1 - abs(step0) / (3 * q))
+}
+
+/** The seams across smoothed. */
+const across2: Buffer = buffer({ size: [DW, DH], float: 16, filter: 'nearest', once: true }, p => {
+  return vec4(seam(blocky, p.cell, p.cell.x - over(p.cell.x, 8) * 8, vec2(1, 0)), 0, 0, 1)
+})
+
+/** And down: the detail as it is added. */
+const detail: Buffer = buffer({ size: [DW, DH], float: 16, filter: 'linear', once: true }, p => {
+  const y = DH - 1 - p.cell.y
+  return vec4(seam(across2, p.cell, y - over(y, 8) * 8, vec2(0, -1)), 0, 0, 1)
 })
 
 /**
@@ -238,8 +263,8 @@ const photo: Buffer = buffer({ once: true }, p => {
   s = vec3(s + cells.sample(vec2(a.x, c.y)).rgb * (w.x * w3.y))
   s = vec3(s + cells.sample(vec2(b.x, c.y)).rgb * (w.z * w3.y))
   s = vec3(s + cells.sample(vec2(c.x, c.y)).rgb * (w3.x * w3.y))
-  // The detail, on its grid of twice the cells.
-  const d = vec2(at * 2)
+  // The detail, on its grid of five times the cells.
+  const d = vec2(at * (DW / W))
   t1 = vec2(floor(d - 0.5) + 0.5)
   f = vec2(d - t1)
   w = weights(f)
@@ -266,7 +291,7 @@ const glow: Buffer = buffer({ scale: 0.125, once: true }, p => {
   let c = vec3(0)
   for (let i = 0; i < 4; i++) {
     for (let j = 0; j < 4; j++) {
-      c = vec3(c + cells.sample(vec2(vec2(at + vec2(i - 1.5, j - 1.5) * 2.5) / vec2(W, H))).rgb * 0.0625)
+      c = vec3(c + cells.sample(vec2(vec2(at + vec2(i - 1.5, j - 1.5)) / vec2(W, H))).rgb * 0.0625)
     }
   }
   const lum = dot(c, vec3(0.2126, 0.7152, 0.0722))
@@ -295,6 +320,14 @@ const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
   return vec4(fract((was + dt * (0.006 + 0.012 * v.busy)) / 64) * 64, 0, 0, 1)
 })
 
+/** A fine, still grain, -0.5 to 0.5, one value a pixel. */
+function grain(pixel: vec2): number {
+  let h = int(pixel.x) * 374761393 + int(pixel.y) * 668265263
+  h = (h ^ (h >>> 13)) * 1274126177
+  h = h ^ (h >>> 16)
+  return unsigned(h & 65535) / 65535 - 0.5
+}
+
 function hash(p: vec2): number {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
 }
@@ -317,6 +350,8 @@ export default shader({
     blocks,
     coef,
     across,
+    blocky,
+    across2,
     detail,
     cells,
     photo,
@@ -360,6 +395,8 @@ export default shader({
       // A light vignette keeps the eye on the words.
       const r = vec2(u - 0.5)
       c = vec3(c * (1 - 0.22 * smoothstep(0.35, 0.95, dot(r, r) * 2.2)))
+      // A fine grain, as film has: an enlarged photo reads as a photo, not as a smear.
+      c = vec3(c + grain(p.pixel) * 0.03)
       return vec4(c, 1)
     }),
   ],

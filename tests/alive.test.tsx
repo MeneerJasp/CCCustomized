@@ -59,12 +59,14 @@ test('your own background is live on desktop: it reacts to the pointer and liven
 })
 
 // The shape tools/photo-to-background.html makes: the photo's cells over the window, a strip of packed detail under them.
-const CELLS = '<rect width="320" height="200" fill="#336699"/>'
+const CELLS = (blur: string) =>
+  `<filter id="soft"><feGaussianBlur stdDeviation="${blur}"/></filter><rect width="128" height="80" fill="#336699" filter="url(#soft)"/>`
 const PHOTO =
-  '<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" width="100%" height="94%" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">' +
-  CELLS +
-  '</svg><svg id="ccc-data" y="94%" width="100%" height="6%" viewBox="0 0 255 10" preserveAspectRatio="none"><rect width="255" height="10"/></svg></svg>'
-const PLAIN = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">${CELLS}</svg>`
+  '<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" width="100%" height="91%" viewBox="0 0 128 80" preserveAspectRatio="xMidYMid slice">' +
+  CELLS('0.3') +
+  '</svg><svg id="ccc-data" y="91%" width="100%" height="9%" viewBox="0 0 255 20" preserveAspectRatio="none"><rect width="255" height="20"/></svg></svg>'
+// Softer than the shader's read, so the cells look like a blurred photo rather than squares.
+const PLAIN = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 80" preserveAspectRatio="xMidYMid slice">${CELLS('0.6')}</svg>`
 
 test('a photo converted by tools/photo-to-background.html is read back into a photo on desktop, its strip of detail kept for the shader', async ($, on) => {
   world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Landscape', svg: PHOTO } } })

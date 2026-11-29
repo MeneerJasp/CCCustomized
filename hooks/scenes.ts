@@ -36,10 +36,15 @@ const REFUSED: [RegExp, string][] = [
  */
 export const isPhoto = (svg: string): boolean => svg.includes('<svg id="ccc-photo"') && svg.includes('<svg id="ccc-data"')
 
-/** A converted photo as a plain drawing, for where its shader doesn't play: the photo alone, without the strip. Any other drawing as it is. */
+/**
+ * A converted photo as a plain drawing, for where its shader doesn't play: the photo alone, without the strip, blurred
+ * a little more so its cells read as a soft photo rather than squares. Any other drawing as it is.
+ */
 export function plainPhoto(svg: string): string {
   const m = /<svg id="ccc-photo"[^>]*? viewBox="([^"]*)"[^>]*>([\s\S]*?)<\/svg><svg id="ccc-data"/.exec(svg)
-  return m ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${m[1]}" preserveAspectRatio="xMidYMid slice">${m[2]}</svg>` : svg
+  if (!m) return svg
+  const cells = (m[2] ?? '').replace('stdDeviation="0.3"', 'stdDeviation="0.6"')
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${m[1]}" preserveAspectRatio="xMidYMid slice">${cells}</svg>`
 }
 
 /** Null when the svg may be a scene, else what to take out. */
