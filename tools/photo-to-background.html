@@ -6,11 +6,19 @@
 <title>Photo to background · CCCustomized</title>
 <!--
   Turns a photo into a CCCustomized background. The app takes no pictures, only vector drawings, so the photo is
-  redrawn as 320 x 200 coloured cells: one stroked path per colour, its runs of cells along each row (pixel-snapped: smoothed strokes would let the ground show through as lines between rows). The colours
-  are picked by k-means in OKLab, and a cell leans to its left neighbour's colour where that costs little, so the
-  runs are longer; the mix of colours and leaning that fits 131,072 characters and looks closest to the photo wins.
-  In the desktop app hooks/shaders/photo.ts reads the cells back and smooths them into a photo again; everywhere
-  else the drawing shows, softened a little. Runs entirely in this page: nothing is uploaded.
+  redrawn as 320 x 200 coloured cells: one stroked path per colour, its runs of cells along each row (pixel-snapped:
+  smoothed strokes would let the ground show through as lines between rows). The colours are picked by k-means in
+  OKLab, and a cell leans to its left neighbour's colour where that costs little, so the runs are longer.
+
+  Under the photo sits a thin strip of packed detail, 6% of the window's height: what the cells miss, at 640 x 400.
+  It is the brightness the cells lack, in 8 x 8 blocks of cosines (as JPEG keeps a photo); each block is put in one
+  of 16 classes, and each class gives every cosine a fixed number of bits, so the GPU can find any of them without
+  reading the ones before it. The bytes are drawn as colours: each row of the strip is a grey ramp run through a
+  lookup table (feComponentTransfer), 85 cells of three bytes to a segment, the last byte a check on the rest.
+
+  In the desktop app hooks/shaders/photo.ts reads both back, smooths the cells into a photo and adds the detail.
+  Everywhere else (phones, Low quality, previews) the photo shows alone, softened a little, without the strip.
+  Runs entirely in this page: nothing is uploaded.
 -->
 <style>
   :root { color-scheme: light dark; --ink: #1d1b19; --muted: #6b655e; --paper: #f7f4ef; --line: #ddd5ca; --accent: #b4532a; --on-accent: #fff }
@@ -37,7 +45,7 @@
 </style>
 <main>
   <h1>Photo to background</h1>
-  <p>Choose a photo for CCCustomized. It is redrawn as 320 × 200 coloured cells, which fits the app's limit for a background drawing. In the desktop app the background smooths it back into a photo and brings it to life; elsewhere this drawing shows as it is. Everything happens in this page: nothing is uploaded.</p>
+  <p>Choose a photo for CCCustomized. It is redrawn as 320 × 200 coloured cells, small enough for the app's limit for a background drawing, with a thin strip of packed detail along the bottom. In the desktop app the background reads both back into a sharp photo and brings it to life; on your phone and at Low quality the photo shows without the strip. Everything happens in this page: nothing is uploaded.</p>
   <div class="pick">
     <label class="drop" id="drop" tabindex="0">Drop a photo here, or press to choose one
       <input type="file" id="file" accept="image/*" hidden>
@@ -46,8 +54,8 @@
   <p id="status" role="status" aria-live="polite"></p>
   <div class="row">
     <figure><div class="frame"><canvas id="ref" width="960" height="600"></canvas></div><figcaption>Your photo, cropped to the window's shape</figcaption></figure>
-    <figure><div class="frame"><canvas id="rec" width="960" height="600"></canvas></div><figcaption>In the desktop app, smoothed back</figcaption></figure>
-    <figure><div class="frame" id="svg"></div><figcaption>The drawing, where shaders don't play</figcaption></figure>
+    <figure><div class="frame"><canvas id="rec" width="960" height="600"></canvas></div><figcaption>In the desktop app, read back and sharpened</figcaption></figure>
+    <figure><div class="frame" id="svg"></div><figcaption>Where shaders don't play: your phone, Low quality</figcaption></figure>
   </div>
   <div class="actions">
     <button class="main" id="download" disabled>Download background.svg</button>
@@ -57,7 +65,15 @@
 </main>
 <script>
 // Must match hooks/shaders/photo.ts.
-const W = 320, H = 200
+const W = 320, H = 200 // the photo's cells
+const DW = 640, DH = 400, BW = DW / 8, BH = DH / 8 // the detail, in 8 x 8 blocks
+const STRIP = 0.06 // the data strip's share of the window's height, along its bottom
+// Three segments a row, each 85 cells of three bytes, its last byte a check on the rest. 85 cells give each cell three
+// levels of its 256-level ramp, its centre on the middle one: the renderer's dithering moves a level by one at most.
+const ROWS = 10, COLS = 3, SEGS = COLS * ROWS, CELLS = 85, PAYLOAD = CELLS * 3 - 1
+const K = 16 // classes of block; each class gives each cosine one of these widths, in bits
+const WIDTHS = [0, 2, 3, 4, 5, 6, 7, 8]
+const TAB = 16, MAP = TAB + K * 64 * 3, DATA = MAP + BW * BH * 4 // bit offsets: q, the classes' widths, each block's class, the cosines
 // Fits the look's svg limit (131,072) with room for the name.
 const BUDGET = 126000
 // The drawing's softening, in cells; the shader undoes it as it reads the cells.
@@ -82,8 +98,8 @@ function toRgb(L, a, b) {
   return c.map(v => Math.round(gam(Math.max(0, Math.min(1, v)))))
 }
 
-// The photo cropped to 16:10 from its middle, then averaged down to w x h: drawn at f times the size, then each
-// f x f block averaged, so every cell is the true mean of what it covers.
+// The photo cropped to 16:10 from its middle, then averaged down to w x h (RGB, 0..255): drawn at f times the
+// size, then each f x f block averaged, so every cell is the true mean of what it covers.
 function shrink(img, w, h, f) {
   const ar = 16 / 10
   let sw = img.naturalWidth, sh = img.naturalHeight, sx = 0, sy = 0
@@ -91,11 +107,11 @@ function shrink(img, w, h, f) {
   const big = document.createElement('canvas'); big.width = w * f; big.height = h * f
   const x = big.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, sx, sy, sw, sh, 0, 0, big.width, big.height)
   const src = x.getImageData(0, 0, big.width, big.height).data
-  const out = new Uint8ClampedArray(w * h * 4)
+  const out = new Float32Array(w * h * 3)
   for (let y = 0; y < h; y++) for (let X = 0; X < w; X++) {
     let r = 0, g = 0, b = 0
     for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) { const k = ((y * f + j) * big.width + X * f + i) * 4; r += src[k]; g += src[k + 1]; b += src[k + 2] }
-    const o = (y * w + X) * 4, n = f * f; out[o] = r / n; out[o + 1] = g / n; out[o + 2] = b / n; out[o + 3] = 255
+    const o = (y * w + X) * 3, n = f * f; out[o] = r / n; out[o + 1] = g / n; out[o + 2] = b / n
   }
   return out
 }
@@ -151,7 +167,8 @@ function lean(lab, A, C, tol) {
 
 const hex = rgb => '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('')
 
-function encode(A, pal) {
+/** The cells as drawing markup, in a 320 x 200 viewBox. */
+function encodeCells(A, pal) {
   const runs = pal.map(() => [])
   for (let y = 0; y < H; y++) {
     let x = 0
@@ -170,58 +187,262 @@ function encode(A, pal) {
   let base = 0
   paths.forEach((d, j) => { if (d.length > paths[base].length) base = j })
   const strokes = paths.map((d, j) => (j === base || !d ? '' : `<path stroke="${hex(pal[j])}" d="${d}"/>`)).join('')
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">` +
-    `<filter id="soft" x="-1%" y="-1%" width="102%" height="102%"><feGaussianBlur stdDeviation="${SIGMA}"/></filter>` +
-    `<g id="ccc-photo" filter="url(#soft)"><rect x="-2" y="-2" width="${W + 4}" height="${H + 4}" fill="${hex(pal[base])}"/>` +
-    `<g fill="none" shape-rendering="crispEdges" transform="translate(0 .5)">${strokes}</g></g></svg>`
+  return `<filter id="soft" x="-1%" y="-1%" width="102%" height="102%"><feGaussianBlur stdDeviation="${SIGMA}"/></filter>` +
+    `<g filter="url(#soft)"><rect x="-2" y="-2" width="${W + 4}" height="${H + 4}" fill="${hex(pal[base])}"/>` +
+    `<g fill="none" shape-rendering="crispEdges" transform="translate(0 .5)">${strokes}</g></g>`
 }
+/** The photo alone, as phones and previews show it (hooks/scenes.ts plainPhoto makes the same). */
+const plain = cells => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">${cells}</svg>`
+/** The photo over the window but its bottom strip, the strip of packed detail under it. The app sizes the root to the window. */
+const assemble = (cells, data) => `<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" width="100%" height="${100 - STRIP * 100}%" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">${cells}</svg>` +
+  `<svg id="ccc-data" y="${100 - STRIP * 100}%" width="100%" height="${STRIP * 100}%" viewBox="0 0 ${COLS * CELLS} ${ROWS}" preserveAspectRatio="none">${data}</svg></svg>`
 
-// The cells smoothed back to RW x RH by Catmull-Rom, as the shader does.
-function rebuild(cells) {
-  const out = new Uint8ClampedArray(RW * RH * 4)
-  const cr = t => { const t2 = t * t, t3 = t2 * t; return [(-t3 + 2 * t2 - t) / 2, (3 * t3 - 5 * t2 + 2) / 2, (-3 * t3 + 4 * t2 + t) / 2, (t3 - t2) / 2] }
-  const at = (x, y, c) => cells[(Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))) * 4 + c]
-  for (let Y = 0; Y < RH; Y++) {
-    const fy = (Y + 0.5) / RH * H - 0.5, y0 = Math.floor(fy), wy = cr(fy - y0)
-    for (let X = 0; X < RW; X++) {
-      const fx = (X + 0.5) / RW * W - 0.5, x0 = Math.floor(fx), wx = cr(fx - x0)
-      for (let c = 0; c < 3; c++) {
+// Catmull-Rom, the way photo editors enlarge: `ch` channels, interleaved.
+const crw = t => { const t2 = t * t, t3 = t2 * t; return [(-t3 + 2 * t2 - t) / 2, (3 * t3 - 5 * t2 + 2) / 2, (-3 * t3 + 4 * t2 + t) / 2, (t3 - t2) / 2] }
+function upsample(src, sw, sh, dw, dh, ch) {
+  const out = new Float32Array(dw * dh * ch)
+  const at = (x, y, c) => src[(Math.min(sh - 1, Math.max(0, y)) * sw + Math.min(sw - 1, Math.max(0, x))) * ch + c]
+  for (let Y = 0; Y < dh; Y++) {
+    const fy = (Y + 0.5) / dh * sh - 0.5, y0 = Math.floor(fy), wy = crw(fy - y0)
+    for (let X = 0; X < dw; X++) {
+      const fx = (X + 0.5) / dw * sw - 0.5, x0 = Math.floor(fx), wx = crw(fx - x0)
+      for (let c = 0; c < ch; c++) {
         let s = 0
         for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) s += wx[i] * wy[j] * at(x0 - 1 + i, y0 - 1 + j, c)
-        out[(Y * RW + X) * 4 + c] = s
+        out[(Y * dw + X) * ch + c] = s
       }
-      out[(Y * RW + X) * 4 + 3] = 255
     }
   }
   return out
 }
-const psnr = (a, b) => { let s = 0, n = 0; for (let i = 0; i < a.length; i++) if (i % 4 !== 3) { s += (a[i] - b[i]) ** 2; n++ } return 10 * Math.log10(65025 / (s / n)) }
+const psnr = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - Math.max(0, Math.min(255, b[i]))) ** 2; return 10 * Math.log10(65025 / (s / a.length)) }
+const luma = (a, i) => 0.2126 * a[i * 3] + 0.7152 * a[i * 3 + 1] + 0.0722 * a[i * 3 + 2]
 
-/** The background for a loaded <img>: `{ svg, ref, rec, report }`. */
-async function photoToBackground(img) {
-  const n = W * H, px = shrink(img, W, H, 8), ref = shrink(img, RW, RH, 2)
+/** The colours and leaning that fit `budget` characters and look closest to the photo. */
+async function bestCells(img, budget, ref) {
+  const n = W * H, px = shrink(img, W, H, 8)
   const lab = new Float64Array(n * 3)
-  for (let i = 0; i < n; i++) lab.set(toLab(px[i * 4], px[i * 4 + 1], px[i * 4 + 2]), i * 3)
+  for (let i = 0; i < n; i++) lab.set(toLab(px[i * 3], px[i * 3 + 1], px[i * 3 + 2]), i * 3)
   let best = null
-  for (const k of [64, 96, 128, 192, 256, 384, 512, 768]) {
+  for (const k of [64, 96, 128, 192, 256, 384]) {
     status(`Picking ${k} colours…`); await pause()
     const { C, A } = kmeans(lab, n, k)
     const pal = []; for (let j = 0; j < k; j++) pal.push(toRgb(C[j * 3], C[j * 3 + 1], C[j * 3 + 2]))
     // The least leaning that fits.
-    let lo = 0, hi = 0.12, fit = null
-    for (let s = 0; s < 9; s++) {
+    let lo = 0, hi = 0.25, fit = null
+    for (let s = 0; s < 10; s++) {
       const tol = s === 0 ? 0 : (lo + hi) / 2
-      const B = lean(lab, A, C, tol), svg = encode(B, pal)
-      if (svg.length <= BUDGET) { fit = { B, svg, tol }; hi = tol; if (s === 0) break } else lo = tol
+      const B = lean(lab, A, C, tol), cells = encodeCells(B, pal)
+      if (cells.length <= budget) { fit = { B, cells }; hi = tol; if (s === 0) break } else lo = tol
     }
-    if (!fit && encode(lean(lab, A, C, hi), pal).length <= BUDGET) { const B = lean(lab, A, C, hi); fit = { B, svg: encode(B, pal), tol: hi } }
+    if (!fit) { const B = lean(lab, A, C, hi), cells = encodeCells(B, pal); if (cells.length <= budget) fit = { B, cells } }
     if (!fit) continue
-    const cells = new Uint8ClampedArray(n * 4)
-    for (let i = 0; i < n; i++) { cells.set(pal[fit.B[i]], i * 4); cells[i * 4 + 3] = 255 }
-    const rec = rebuild(cells), score = psnr(ref, rec)
-    if (!best || score > best.score) best = { svg: fit.svg, rec, score, k, tol: fit.tol }
+    const flat = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) flat.set(pal[fit.B[i]], i * 3)
+    const score = psnr(ref, upsample(flat, W, H, RW, RH, 3))
+    if (!best || score > best.score) best = { cells: fit.cells, score, k }
   }
-  return { svg: best.svg, ref, rec: best.rec, report: `${best.k} colours, ${best.svg.length.toLocaleString()} characters, ${best.score.toFixed(1)} dB from the photo` }
+  return best
+}
+
+async function raster(svg, w, h) {
+  const img = new Image()
+  await new Promise((ok, bad) => { img.onload = ok; img.onerror = () => bad(new Error('The drawing would not draw.')); img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })) })
+  const c = document.createElement('canvas'); c.width = w; c.height = h
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0, w, h)
+  URL.revokeObjectURL(img.src)
+  return x.getImageData(0, 0, w, h).data
+}
+/** The cells as the shader reads them: each cell's centre, the blur taken out (the strength measured on Chromium's blur). */
+async function readCells(svg) {
+  const px = await raster(svg, W * 5, H * 5), cells = new Float32Array(W * H * 3)
+  const at = (i, j, c) => px[((Math.min(H - 1, Math.max(0, j)) * 5 + 2) * W * 5 + Math.min(W - 1, Math.max(0, i)) * 5 + 2) * 4 + c]
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) for (let c = 0; c < 3; c++)
+    cells[(j * W + i) * 3 + c] = Math.max(0, Math.min(255, at(i, j, c) * 1.15 - 0.0375 * (at(i + 1, j, c) + at(i - 1, j, c) + at(i, j + 1, c) + at(i, j - 1, c))))
+  return cells
+}
+
+// ---- The detail: an 8 x 8 cosine transform of the brightness the cells miss, block by block.
+const C8 = new Float64Array(64)
+for (let u = 0; u < 8; u++) for (let x = 0; x < 8; x++) C8[u * 8 + x] = (u ? Math.sqrt(2 / 8) : Math.sqrt(1 / 8)) * Math.cos((2 * x + 1) * u * Math.PI / 16)
+/** Block b's cosine (u across, v down) at b * 64 + v * 8 + u; blocks across, then down. */
+function fdct(R) {
+  const out = new Float32Array(DW * DH), t = new Float64Array(64)
+  for (let by = 0; by < BH; by++) for (let bx = 0; bx < BW; bx++) {
+    for (let y = 0; y < 8; y++) for (let u = 0; u < 8; u++) { let s = 0; for (let x = 0; x < 8; x++) s += C8[u * 8 + x] * R[(by * 8 + y) * DW + bx * 8 + x]; t[y * 8 + u] = s }
+    const b = (by * BW + bx) * 64
+    for (let v = 0; v < 8; v++) for (let u = 0; u < 8; u++) { let s = 0; for (let y = 0; y < 8; y++) s += C8[v * 8 + y] * t[y * 8 + u]; out[b + v * 8 + u] = s }
+  }
+  return out
+}
+function idct(coef) {
+  const out = new Float32Array(DW * DH), t = new Float64Array(64)
+  for (let by = 0; by < BH; by++) for (let bx = 0; bx < BW; bx++) {
+    const b = (by * BW + bx) * 64
+    for (let y = 0; y < 8; y++) for (let u = 0; u < 8; u++) { let s = 0; for (let v = 0; v < 8; v++) s += C8[v * 8 + y] * coef[b + v * 8 + u]; t[y * 8 + u] = s }
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { let s = 0; for (let u = 0; u < 8; u++) s += C8[u * 8 + x] * t[y * 8 + u]; out[(by * 8 + y) * DW + bx * 8 + x] = s }
+  }
+  return out
+}
+/** A cosine kept in `w` bits: a whole number of steps q, from -(2^(w-1) - 1) to 2^(w-1) - 1. */
+const steps = (c, q, w) => { if (!w) return 0; const m = 2 ** (w - 1) - 1; return Math.max(-m, Math.min(m, Math.round(c / q))) }
+/**
+ * Sorts the blocks into K classes and gives each class its widths, for step q: the cost of a block is its error plus
+ * `lam` for each bit. Class 0 keeps nothing, for blocks the cells already get right.
+ */
+function classify(coef, q, lam) {
+  const nb = coef.length / 64, NO = WIDTHS.length, d = new Float32Array(nb * 64 * NO)
+  for (let i = 0; i < nb * 64; i++) for (let o = 0; o < NO; o++) { const e = coef[i] - steps(coef[i], q, WIDTHS[o]) * q; d[i * NO + o] = e * e }
+  const energy = new Float64Array(nb)
+  for (let b = 0; b < nb; b++) for (let k = 0; k < 64; k++) energy[b] += coef[b * 64 + k] ** 2
+  const cls = new Int32Array(nb)
+  ;[...energy.keys()].sort((a, b) => energy[a] - energy[b]).forEach((b, r) => { cls[b] = Math.floor(r * K / nb) })
+  const tables = Array.from({ length: K }, () => new Int32Array(64)), bitsOf = new Float64Array(K)
+  for (let it = 0; it < 14; it++) {
+    const count = new Int32Array(K), acc = new Float64Array(K * 64 * NO)
+    for (let b = 0; b < nb; b++) { count[cls[b]]++; for (let i = 0; i < 64 * NO; i++) acc[cls[b] * 64 * NO + i] += d[b * 64 * NO + i] }
+    for (let c = 1; c < K; c++) {
+      if (!count[c]) continue
+      for (let k = 0; k < 64; k++) {
+        let bo = 0, bj = Infinity
+        for (let o = 0; o < NO; o++) { const j = acc[(c * 64 + k) * NO + o] + lam * WIDTHS[o] * count[c]; if (j < bj) { bj = j; bo = o } }
+        tables[c][k] = bo
+      }
+    }
+    for (let c = 0; c < K; c++) { let s = 0; for (let k = 0; k < 64; k++) s += WIDTHS[tables[c][k]]; bitsOf[c] = s }
+    for (let b = 0; b < nb; b++) {
+      let bc = 0, bj = Infinity
+      for (let c = 0; c < K; c++) { let j = lam * bitsOf[c]; for (let k = 0; k < 64; k++) j += d[(b * 64 + k) * NO + tables[c][k]]; if (j < bj) { bj = j; bc = c } }
+      cls[b] = bc
+    }
+  }
+  let bits = DATA
+  const rec = new Float32Array(nb * 64)
+  for (let b = 0; b < nb; b++) { bits += bitsOf[cls[b]]; for (let k = 0; k < 64; k++) rec[b * 64 + k] = steps(coef[b * 64 + k], q, WIDTHS[tables[cls[b]][k]]) * q }
+  return { bits, rec, tables, cls, q }
+}
+/** The finest step whose blocks fit `bits`. */
+function fitDetail(coef, bits) {
+  let lo = Math.log(0.5), hi = Math.log(120), best = null
+  for (let s = 0; s < 13; s++) {
+    const q = Math.round(Math.exp((lo + hi) / 2) * 256) / 256, r = classify(coef, q, 0.15 * q * q)
+    if (r.bits <= bits) { best = r; hi = Math.log(q) } else lo = Math.log(q)
+  }
+  return best
+}
+/** The detail as bytes, most significant bit first: q, the widths, each block's class, the cosines. */
+function pack(code) {
+  const out = new Uint8Array(SEGS * PAYLOAD)
+  let pos = 0
+  const put = (v, n) => { for (let i = n - 1; i >= 0; i--) { if ((v >> i) & 1) out[pos >> 3] |= 128 >> (pos & 7); pos++ } }
+  put(Math.round(code.q * 256), 16)
+  for (let c = 0; c < K; c++) for (let k = 0; k < 64; k++) put(code.tables[c][k], 3)
+  for (let b = 0; b < BW * BH; b++) put(code.cls[b], 4)
+  for (let b = 0; b < BW * BH; b++) for (let k = 0; k < 64; k++) {
+    const w = WIDTHS[code.tables[code.cls[b]][k]]
+    if (w) put(Math.round(code.rec[b * 64 + k] / code.q) + 2 ** (w - 1) - 1, w)
+  }
+  if (pos > out.length * 8) throw new Error('The detail did not fit.')
+  return out
+}
+// Each segment's last byte: its bytes weighed by place, so a misread byte or two shows.
+const check = (bytes, s) => { let c = 0; for (let n = 0; n < PAYLOAD; n++) c = (c + (n + 1) * bytes[s * PAYLOAD + n]) % 251; return c }
+// A byte as a table value, half a level up: the renderer rounds table values down.
+const val = b => (b === 255 ? '1' : ((b + 0.5) / 255).toFixed(3).slice(1))
+/** The strip: row by row, three segments of 85 cells, each cell three bytes in R, G and B. */
+function strip(bytes) {
+  let body = ''
+  for (let s = 0; s < SEGS; s++) {
+    const seg = [...bytes.subarray(s * PAYLOAD, (s + 1) * PAYLOAD), check(bytes, s)], col = s % COLS
+    const t = [0, 1, 2].map(c => Array.from({ length: CELLS }, (_, i) => val(seg[i * 3 + c])).join(' '))
+    body += `<filter id="d${s}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feComponentTransfer>` +
+      ['R', 'G', 'B'].map((ch, c) => `<feFunc${ch} type="discrete" tableValues="${t[c]}"/>`).join('') +
+      `</feComponentTransfer></filter><rect${col ? ` x="${col * CELLS}"` : ''} y="${(s - col) / COLS}" width="${CELLS}" height="1" fill="url(#r${col})" filter="url(#d${s})"/>`
+  }
+  // Cell i's centre at level 3i + 1 of the ramp: the ramp starts a sixth of a cell in.
+  const ramp = col => `<linearGradient id="r${col}" gradientUnits="userSpaceOnUse" x1="${col * CELLS + 1 / 6}" x2="${(col + 1) * CELLS + 1 / 6}"><stop offset="0"/><stop offset="1" stop-color="#fff"/></linearGradient>`
+  return [0, 1, 2].map(ramp).join('') + `<g shape-rendering="crispEdges">${body}</g>`
+}
+
+// ---- Reading it back, as hooks/shaders/photo.ts does (a check that the drawing carries what was packed).
+/** The strip's bytes from a picture of the drawing w x h, each cell's centre read the way a GPU samples. */
+function readStrip(px, w, h) {
+  const bytes = new Uint8Array(SEGS * CELLS * 3), good = []
+  const pix = (x, y, c) => px[(Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))) * 4 + c]
+  const sample = (u, v, c) => { // bilinear, v from the top
+    const fx = u * w - 0.5, fy = v * h - 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), ax = fx - x0, ay = fy - y0
+    return (pix(x0, y0, c) * (1 - ax) + pix(x0 + 1, y0, c) * ax) * (1 - ay) + (pix(x0, y0 + 1, c) * (1 - ax) + pix(x0 + 1, y0 + 1, c) * ax) * ay
+  }
+  for (let s = 0; s < SEGS; s++) {
+    const col = s % COLS, row = (s - col) / COLS, seg = new Uint8Array(CELLS * 3)
+    for (let i = 0; i < CELLS; i++) for (let c = 0; c < 3; c++) seg[i * 3 + c] = Math.round(sample((col * CELLS + i + 0.5) / (COLS * CELLS), 1 - STRIP + STRIP * (row + 0.5) / ROWS, c))
+    bytes.set(seg.subarray(0, PAYLOAD), s * PAYLOAD)
+    good.push(check(bytes, s) === seg[PAYLOAD])
+  }
+  return { bytes: bytes.subarray(0, SEGS * PAYLOAD), good }
+}
+/** The cosines from the bytes, worked out the way the shader does; segments that failed their check give none. */
+function unpack(bytes, good) {
+  const nb = BW * BH, rec = new Float32Array(nb * 64)
+  const byte = p => bytes[Math.min(p, bytes.length - 1)]
+  const ok = pos => good[Math.floor(Math.floor(pos / 8) / PAYLOAD)] && good[Math.min(SEGS - 1, Math.floor((Math.floor(pos / 8) + 1) / PAYLOAD))]
+  const bits = (pos, w) => { const p = Math.floor(pos / 8), v = byte(p) * 256 + byte(p + 1); return Math.floor(v / 2 ** (16 - (pos - p * 8) - w)) % 2 ** w }
+  for (let s = 0; s * PAYLOAD * 8 < DATA; s++) if (!good[s]) return rec
+  const q = bits(0, 16) / 256
+  const width = (c, k) => { const i = bits(TAB + (c * 64 + k) * 3, 3); return i ? i + 1 : 0 }
+  const off = new Float64Array(K * 64), blockBits = new Float64Array(K)
+  for (let c = 0; c < K; c++) { let s = 0; for (let k = 0; k < 64; k++) { off[c * 64 + k] = s; s += width(c, k) } blockBits[c] = s }
+  const cls = (bx, by) => bits(MAP + (by * BW + bx) * 4, 4)
+  const rowBits = []
+  for (let y = 0; y < BH; y++) { let s = 0; for (let x = 0; x < BW; x++) s += blockBits[cls(x, y)]; rowBits.push(s) }
+  for (let by = 0; by < BH; by++) for (let bx = 0; bx < BW; bx++) {
+    let at = DATA
+    for (let j = 0; j < by; j++) at += rowBits[j]
+    for (let i = 0; i < bx; i++) at += blockBits[cls(i, by)]
+    const c = cls(bx, by)
+    for (let k = 0; k < 64; k++) {
+      const w = width(c, k), pos = at + off[c * 64 + k]
+      if (w && ok(pos)) rec[(by * BW + bx) * 64 + k] = (bits(pos, w) - (2 ** (w - 1) - 1)) * q
+    }
+  }
+  return rec
+}
+/** The drawing drawn as the app draws it (sized to the window), read back: what came through, as words. */
+async function verify(svg, code) {
+  const notes = []
+  for (const [w, h] of [[1512, 945], [1100, 690]]) {
+    const sized = svg.replace('<svg xmlns="http://www.w3.org/2000/svg">', `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">`)
+    const { bytes, good } = readStrip(await raster(sized, w, h), w, h)
+    const rec = unpack(bytes, good)
+    let off = 0
+    for (let i = 0; i < rec.length; i++) off = Math.max(off, Math.abs(rec[i] - code.rec[i]))
+    notes.push(off < 1e-3 ? `${w} × ${h}: read back exactly` : `${w} × ${h}: ${good.filter(g => !g).length} of ${SEGS} rows misread`)
+    await pause()
+  }
+  return notes
+}
+
+/** The background for a loaded <img>: `{ svg, plain, ref, rec, report }`. */
+async function photoToBackground(img) {
+  const ref = shrink(img, RW, RH, 2), fine = shrink(img, DW, DH, 3)
+  // The strip's length is fixed by its size (a byte is 4 characters, or 1 for 255): the cells get the rest.
+  const room = BUDGET - assemble('', strip(new Uint8Array(SEGS * PAYLOAD))).length
+  const best = await bestCells(img, room, ref)
+  status('Working out what the cells miss…'); await pause()
+  const cells = await readCells(plain(best.cells))
+  const near = upsample(cells, W, H, DW, DH, 3), R = new Float32Array(DW * DH)
+  for (let i = 0; i < DW * DH; i++) R[i] = luma(fine, i) - luma(near, i)
+  status('Packing the detail…'); await pause()
+  const code = fitDetail(fdct(R), SEGS * PAYLOAD * 8)
+  const svg = assemble(best.cells, strip(pack(code)))
+  status('Checking the drawing reads back…'); await pause()
+  const notes = await verify(svg, code)
+  const rec = upsample(cells, W, H, RW, RH, 3), detail = upsample(idct(code.rec), DW, DH, RW, RH, 1)
+  for (let i = 0; i < RW * RH; i++) for (let c = 0; c < 3; c++) rec[i * 3 + c] += detail[i]
+  return {
+    svg, plain: plain(best.cells), ref, rec,
+    report: `${best.k} colours and ${(SEGS * PAYLOAD).toLocaleString()} bytes of detail, ${svg.length.toLocaleString()} characters, ${psnr(ref, rec).toFixed(1)} dB from the photo (${psnr(ref, upsample(cells, W, H, RW, RH, 3)).toFixed(1)} dB without the detail); ${notes.join(', ')}`,
+  }
 }
 
 let made = null
@@ -229,9 +450,13 @@ async function run(img) {
   for (const b of ['download', 'copy']) document.getElementById(b).disabled = true
   const t = performance.now()
   made = await photoToBackground(img)
-  const draw = (id, data) => document.getElementById(id).getContext('2d').putImageData(new ImageData(data, RW, RH), 0, 0)
+  const draw = (id, rgb) => {
+    const d = new ImageData(RW, RH)
+    for (let i = 0; i < RW * RH; i++) { for (let c = 0; c < 3; c++) d.data[i * 4 + c] = rgb[i * 3 + c]; d.data[i * 4 + 3] = 255 }
+    document.getElementById(id).getContext('2d').putImageData(d, 0, 0)
+  }
   draw('ref', made.ref); draw('rec', made.rec)
-  const pic = new Image(); pic.alt = 'The drawing'; pic.src = URL.createObjectURL(new Blob([made.svg], { type: 'image/svg+xml' }))
+  const pic = new Image(); pic.alt = 'The drawing'; pic.src = URL.createObjectURL(new Blob([made.plain], { type: 'image/svg+xml' }))
   document.getElementById('svg').replaceChildren(pic)
   status(`Done in ${((performance.now() - t) / 1000).toFixed(0)} s: ${made.report}.`)
   for (const b of ['download', 'copy']) document.getElementById(b).disabled = false

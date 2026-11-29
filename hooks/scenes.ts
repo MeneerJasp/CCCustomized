@@ -30,6 +30,18 @@ const REFUSED: [RegExp, string][] = [
   [/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/, 'control characters'],
 ]
 
+/**
+ * Whether a drawing is a photo tools/photo-to-background.html made: its cells over the window, and along the bottom
+ * a strip of packed detail that only the desktop's shader (shaders/photo.ts) reads.
+ */
+export const isPhoto = (svg: string): boolean => svg.includes('<svg id="ccc-photo"') && svg.includes('<svg id="ccc-data"')
+
+/** A converted photo as a plain drawing, for where its shader doesn't play: the photo alone, without the strip. Any other drawing as it is. */
+export function plainPhoto(svg: string): string {
+  const m = /<svg id="ccc-photo"[^>]*? viewBox="([^"]*)"[^>]*>([\s\S]*?)<\/svg><svg id="ccc-data"/.exec(svg)
+  return m ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${m[1]}" preserveAspectRatio="xMidYMid slice">${m[2]}</svg>` : svg
+}
+
 /** Null when the svg may be a scene, else what to take out. */
 export function checkSceneSvg(svg: string): string | null {
   if (svg.length > MAX_SVG) return `at most ${MAX_SVG} characters`

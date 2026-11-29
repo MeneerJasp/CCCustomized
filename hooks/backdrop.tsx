@@ -2,7 +2,7 @@ import { atom, read } from 'claude-code'
 import type { On } from 'claude-code'
 
 import type { Look } from '../types'
-import { SCENE_ALT, SCENES } from './scenes'
+import { isPhoto, plainPhoto, SCENE_ALT, SCENES } from './scenes'
 
 // The engine reads atoms from a const in the file that uses them, so each file declares its own (same ref and shape).
 const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as Look | null, { shape: 'look-1' })
@@ -36,6 +36,9 @@ export function registerBackdrop(on: On): void {
     const isLive = scene.startsWith('ccc-live-') || scene === 'ccc-custom'
     const q = isLive ? ((await read($, qualityAtom))[scene.slice(4)] ?? DEFAULT_QUALITY) : DEFAULT_QUALITY
     const { Svg } = $.ui.resolve(e)
+    // A converted photo's strip of packed detail is for its shader alone: anywhere it doesn't play, the photo alone.
+    const photo = scene === 'ccc-custom' && isPhoto(svg)
+    if (photo && !(e.surface === 'desktop' && q >= 2)) svg = plainPhoto(svg)
     const picture = <Svg source={isLive && q === 0 ? still(svg) : svg} alt={SCENE_ALT[scene] ?? 'A background'} />
     // A live background plays its shader on the desktop. The engine reads each file off the element itself, so
     // every one is written out here; anywhere else, the picture shows alone.
@@ -58,8 +61,8 @@ export function registerBackdrop(on: On): void {
       if (scene === 'ccc-live-dots') return <Shader module="./shaders/dots.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-lilies') return <Shader module="./shaders/lilies.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-horizon') return <Shader module="./shaders/horizon.ts" values={values}>{picture}</Shader>
-      // A photo the converter (tools/photo-to-background.html) redrew as a grid is smoothed back into a photo.
-      if (scene === 'ccc-custom' && svg.includes('id="ccc-photo"')) return <Shader module="./shaders/photo.ts" values={values}>{picture}</Shader>
+      // A photo the converter (tools/photo-to-background.html) redrew is read back into a sharp photo.
+      if (photo) return <Shader module="./shaders/photo.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-custom') return <Shader module="./shaders/custom.ts" values={values}>{picture}</Shader>
     }
     return picture

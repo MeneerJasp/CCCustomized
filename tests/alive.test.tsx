@@ -58,14 +58,30 @@ test('your own background is live on desktop: it reacts to the pointer and liven
   await ui.unmount()
 })
 
-test('a photo redrawn by tools/photo-to-background.html is smoothed back into a photo on desktop', async ($, on) => {
-  const PHOTO = '<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg"><g id="ccc-photo"><rect width="320" height="200" fill="#336699"/></g></svg>'
+// The shape tools/photo-to-background.html makes: the photo's cells over the window, a strip of packed detail under them.
+const CELLS = '<rect width="320" height="200" fill="#336699"/>'
+const PHOTO =
+  '<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" width="100%" height="94%" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">' +
+  CELLS +
+  '</svg><svg id="ccc-data" y="94%" width="100%" height="6%" viewBox="0 0 255 10" preserveAspectRatio="none"><rect width="255" height="10"/></svg></svg>'
+const PLAIN = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">${CELLS}</svg>`
+
+test('a photo converted by tools/photo-to-background.html is read back into a photo on desktop, its strip of detail kept for the shader', async ($, on) => {
   world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Landscape', svg: PHOTO } } })
   await start($)
   const ui = await $.ui.mount(backdrop('ccc-custom'))
   expect((await ui.find({ type: 'Shader' }))?.props).toMatchObject({ module: 'hooks/shaders/photo.ts', values: { q: 3, busy: 0 } })
   expect((await ui.find({ type: 'Svg' }))?.props.source).toBe(PHOTO)
   await ui.unmount()
+})
+
+test('on the phone, where its shader does not play, a converted photo shows alone, without its strip', async ($, on) => {
+  world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Landscape', svg: PHOTO } } })
+  await start($)
+  const phone = await $.ui.mount({ ...backdrop('ccc-custom'), surface: 'mobile' } as never)
+  expect(await phone.find({ type: 'Shader' })).toBeUndefined()
+  expect((await phone.find({ type: 'Svg' }))?.props.source).toBe(PLAIN)
+  await phone.unmount()
 })
 
 test('on the phone your own background is the drawing alone', async ($, on) => {

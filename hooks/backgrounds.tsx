@@ -6,7 +6,7 @@ import { cover } from './cover'
 import { loadLook } from './look'
 import { sceneKit } from './scene-kit'
 import { BACKGROUNDS, BG_GROUPS } from './scene-library'
-import { checkSceneSvg } from './scenes'
+import { checkSceneSvg, plainPhoto } from './scenes'
 import { changeLook, note, offerPrompt, say } from './studio-state'
 
 // The Backgrounds side of the studio: No background, Add your own, the library as moving pictures, and My
@@ -138,7 +138,7 @@ export async function backgroundsView(
       press: `bg:${m.id}`,
       name: m.name,
       tag: 'mine',
-      svg: m.svg,
+      svg: plainPhoto(m.svg),
       alt: `${m.name}, a background of your own`,
       apply: () => applyBackdrop($, { scene: 'ccc-custom', name: m.name, svg: m.svg }, m.name),
       remove: () => removeMyScene($, m.id),

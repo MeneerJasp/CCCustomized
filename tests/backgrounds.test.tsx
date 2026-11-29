@@ -128,6 +128,21 @@ test('My backgrounds keeps the same drawing once, and at most 12, dropping the o
   expect(kept.map(m => m.name)).not.toContain('One')
 })
 
+test("a converted photo's card shows the photo alone, without the strip only its shader reads; pressing it applies the whole drawing", async ($, on) => {
+  const cells = '<rect width="320" height="200" fill="#336699"/>'
+  const photo = `<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" width="100%" height="94%" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">${cells}</svg><svg id="ccc-data" y="94%" width="100%" height="6%" viewBox="0 0 255 10" preserveAspectRatio="none"><rect width="255" height="10"/></svg></svg>`
+  const { stored } = world(on, { myScenes: [{ id: 'my-1', name: 'Landscape', svg: photo }] })
+  await start($)
+  const ui = await openBackgrounds($)
+  await ui.press({ key: 'bg-group:mine' })
+  const sources = (await ui.findAll({ type: 'Svg' })).map(p => p.props.source)
+  expect(sources).toContain(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice">${cells}</svg>`)
+  expect(sources).not.toContain(photo)
+  await ui.press({ key: 'bg:my-1' })
+  expect(backdropOf(stored)).toMatchObject({ scene: 'ccc-custom', svg: photo })
+  await ui.unmount()
+})
+
 test('a broken My backgrounds entry in the store is skipped', async ($, on) => {
   world(on, { myScenes: [{ id: 'my-1', name: 'Good', svg: CUSTOM }, { id: 'my-2', name: 'Bad', svg: '<svg><script/></svg>' }, 'junk'] })
   await start($)
