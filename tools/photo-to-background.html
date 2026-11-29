@@ -10,7 +10,7 @@
   smoothed strokes would let the ground show through as lines between rows). The colours are picked by k-means in
   OKLab: as many as fit, each cell its nearest (a cell taking its neighbour's colour to lengthen runs shows as streaks).
 
-  With it go about 70 KB of packed detail: what the cells miss. The brightness at 1536 x 864 (twelve texels a cell)
+  With it go about 95 KB of packed detail: what the cells miss. The brightness at 1536 x 864 (twelve texels a cell)
   and the colour at 512 x 288 (blue and red, each against the brightness), in 8 x 8 blocks of cosines (as JPEG keeps
   a photo), coded as runs of zeros and levels in Huffman codes made for the photo (at most 12 bits, so the GPU finds
   one in a single look-up); and the stars of a night sky as points. The bytes are drawn as Braille text, one
@@ -52,7 +52,7 @@
 </style>
 <main>
   <h1>Photo to background</h1>
-  <p>Choose a photo for CCCustomized. It is redrawn as 128 × 72 coloured cells, small enough for the app's limit for a background drawing, with about 70 KB of detail packed in as text. In the desktop app the background reads both back into a sharp photo and brings it to life (this needs Windows' Segoe UI Symbol font, which draws the packed detail); on your phone it shows softly blurred, from the cells alone. Everything happens in this page: nothing is uploaded.</p>
+  <p>Choose a photo for CCCustomized. It is redrawn as 128 × 72 coloured cells, small enough for the app's limit for a background drawing, with about 95 KB of detail packed in as text. In the desktop app the background reads both back into a sharp photo and brings it to life (this needs Windows' Segoe UI Symbol font, which draws the packed detail); on your phone it shows softly blurred, from the cells alone. Everything happens in this page: nothing is uploaded.</p>
   <div class="pick">
     <label class="drop" id="drop" tabindex="0">Drop a photo here, or press to choose one
       <input type="file" id="file" accept="image/*" hidden>
@@ -83,7 +83,10 @@ const SW = 640, SH = 360
 // The bytes, as Braille: a drawing VW x VH units stretched over the window, in Segoe UI Symbol drawn at size 1000
 // under a scale (at its real size the font is fitted to the pixels and its dots move). Per em: a cell's width, its two
 // columns of dots, the dots' pitch down, the first dot above the baseline; how far under a row's top its first dots sit.
-const VW = 1920, VH = 1080, EM = 9.75, ADV = 0.7534, COL = [0.24004, 0.51374], PITCH = 0.266645, ROW0 = -0.6548, PAD = 0.14
+// A cell's dots fill only its middle, so the cells are drawn closer (letter spacing) at ADV apart, every column of dots
+// the same distance from the next: a third more bytes in the same window.
+const VW = 1920, VH = 1080, EM = 10, GLYPH = 0.7534, COL = [0.24004, 0.51374], PITCH = 0.266645, ROW0 = -0.6548, PAD = 0.14
+const ADV = 2 * (COL[1] - COL[0])
 const ROW_H = 4 * PITCH * EM, ROWS = Math.floor(VH / ROW_H)
 // The cells sit in the top right corner, a share PF of the drawing each way, and the rows beside them stop short.
 // A row: a full cell (the shader finds the row's true height by it), the byte the row is XORed with, the bytes, a check.
@@ -102,7 +105,7 @@ const rowOf = p => { const l = Math.floor(p / LAYER), q = p - l * LAYER; return 
 const STAR_BITS = 28, MAX_STARS = 2047, ROW_STARS = 15, END = NBYTES * 8
 // The layout's mark: a shader that finds another (a drawing made by an older converter) adds no detail rather than
 // reading the wrong bits. Raise it whenever the layout changes.
-const FORMAT = 0xa8
+const FORMAT = 0xa9
 // Rows of blocks in the order they are packed: the brightness's (BH of BW blocks), the blue's, the red's (CBH of CBW).
 const LINES = BH + 2 * CBH
 // The head, in bits: the brightness's step and the colour's (16 bits each, in 256ths of a level), 8 spare, the mark
@@ -468,7 +471,7 @@ function braille(bytes) {
   const k = EM / 1000
   let out = `<path d="M0 0H${VW * (1 - PF)}V${VH * PF}H${VW}V${VH}H0z"/>`
   for (let layer = 0; layer < 3; layer++) {
-    out += `<g fill="#${['f00', '0f0', '00f'][layer]}" style="mix-blend-mode:screen" transform="scale(${k})">`
+    out += `<g fill="#${['f00', '0f0', '00f'][layer]}" style="mix-blend-mode:screen" letter-spacing="${+((ADV - GLYPH) * 1000).toFixed(2)}" transform="scale(${k})">`
     for (let r = 0; r < ROWS; r++) {
       const s = layer * ROWS + r, row = bytes.subarray(rowStart(s), rowStart(s) + rowLen(s)), sum = check(row)
       // A blank cell is narrower than the rest, so the row is XORed with a byte none of its own are.

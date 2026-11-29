@@ -50,15 +50,16 @@ const SW = 640
 const SH = 360
 /**
  * The Braille: a drawing VW x VH units stretched over the window, in Segoe UI Symbol at size 1000 under a scale (its
- * outline unhinted). In the drawing's units: a cell's width, its two columns of dots, the dots' pitch down, how far
- * under a row's top its first dots sit; a row's height.
+ * outline unhinted). In the drawing's units: its two columns of dots, the cells' pitch (drawn closer than the font
+ * sets them, so every column of dots is as far from the next), the dots' pitch down, how far under a row's top its
+ * first dots sit; a row's height.
  */
 const VW = 1920
 const VH = 1080
-const EM = 9.75
-const ADV = 0.7534 * EM
+const EM = 10
 const COL0 = 0.24004 * EM
 const COL1 = 0.51374 * EM
+const ADV = 2 * (COL1 - COL0)
 const PITCH = 0.266645 * EM
 const PAD = 0.14 * EM
 const ROW_H = 4 * PITCH
@@ -68,11 +69,11 @@ const ROW_H = 4 * PITCH
  * the byte the row is XORed with (no cell may be blank: a blank one is narrower), its bytes (DATA, SDATA in a short
  * row), a check on them.
  */
-const ROWS = 103
+const ROWS = 101
 const PF = 0.3
-const SHORT = 32
-const DATA = 258
-const SDATA = 179
+const SHORT = 31
+const DATA = 347
+const SDATA = 241
 const LAYER = SHORT * SDATA + (ROWS - SHORT) * DATA
 const SEGS = 3 * ROWS
 const NBYTES = 3 * LAYER
@@ -92,7 +93,7 @@ const END = NBITS
  * The layout's mark, in the head. A drawing made by an older converter has another there, and gets no detail rather
  * than the wrong bits read as detail.
  */
-const FORMAT = 168
+const FORMAT = 169
 /** Rows of blocks in the order packed: the brightness's (BH of BW blocks), the blue's, the red's (CBH of CBW). */
 const LINES = BH + 2 * CBH
 /**
@@ -108,9 +109,9 @@ const TABLES = STARTS + LINES * START_BITS
 const MAXLEN = 12
 /** The buffers that hold a texel a byte (WW x WH) and a texel a bit (PW x PH): at least NBYTES and NBITS of them. */
 const WW = 2048
-const WH = 36
+const WH = 47
 const PW = 2048
-const PH = 284
+const PH = 376
 /** Blocks a row of `coef` holds: a row of the brightness's blocks takes two. */
 const HALF = BW / 2
 /** How much deeper than the window the photo sits, so it can shift without showing an edge. */
@@ -184,10 +185,10 @@ const good: Buffer = buffer({ size: [SEGS, 1], filter: 'nearest', once: true }, 
   const len = SDATA + (DATA - SDATA) * step(SHORT - 0.5, s - over(s, ROWS) * ROWS)
   const mask = int(glyphAt(0, s))
   let sum = 0
-  // up to 258 bytes, as 6 x 43: a loop runs at most 64 turns.
+  // up to 347 bytes, as 6 x 58: a loop runs at most 64 turns.
   for (let a = 0; a < 6; a++) {
-    for (let k = 0; k < 43; k++) {
-      const n = a * 43 + k
+    for (let k = 0; k < 58; k++) {
+      const n = a * 58 + k
       sum = sum + (n + 1) * signed(int(glyphAt(n + 1, s)) ^ mask) * step(n + 0.5, len)
       sum = sum - over(sum, 251) * 251
     }
@@ -280,12 +281,11 @@ function trusted(): number {
 }
 
 /**
- * For each bit (across, then up), the code that would start there: where the next one starts (x), how many cosines
- * it covers (y: its run of zeros and its level; the end of a block covers 64), its run (z) and its level (w). The
- * colour's rows of blocks come after the brightness's, so a bit at or past the first of them is read with its table.
+ * The code that would start at bit `pos`: where the next one starts (x); y packs how many cosines it covers (its run of
+ * zeros and its level, 1 to 16; the end of a block covers 64) plus 128 times its level + 1024. The colour's rows of
+ * blocks come after the brightness's, so a bit at or past the first of them is read with its table.
  */
-const steps: Buffer = buffer({ size: [PW, PH], float: 32, filter: 'nearest', once: true }, p => {
-  const pos = p.cell.y * PW + p.cell.x
+function stepOf(pos: number): vec2 {
   const t = step(bitsAt(STARTS + BH * START_BITS, START_BITS) - 0.5, pos)
   const peek = bitsAt(pos, MAXLEN)
   const e = lut.at(vec2(peek - over(peek, 64) * 64, over(peek, 64) + t * 64))
@@ -295,13 +295,14 @@ const steps: Buffer = buffer({ size: [PW, PH], float: 32, filter: 'nearest', onc
   const half = signed(int(1) << int(max(s, 1) - 1))
   const level = step(0.5, s) * (bits > half - 0.5 ? bits : bits - half * 2 + 1)
   const cover = e.y < 0.5 || e.x < 0.5 ? 64 : run + 1
-  return vec4(min(pos + e.y + s, NBITS - 1), cover, run, level)
-})
-
-/** Bit `pos`'s texel in a buffer of a texel a bit. */
-function jumpFrom(b: Buffer, pos: number): vec4 {
-  return b.at(vec2(pos - over(pos, PW) * PW, over(pos, PW)))
+  return vec2(min(pos + e.y + s, NBITS - 1), cover + 128 * (level + 1024))
 }
+
+/** For each bit (across, then up), the code that would start there, two bits a texel (a texel a bit would take too much memory). */
+const steps: Buffer = buffer({ size: [PW, PH / 2], float: 32, filter: 'nearest', once: true }, p => {
+  const pos = (p.cell.y * PW + p.cell.x) * 2
+  return vec4(stepOf(pos), stepOf(pos + 1))
+})
 
 /** Bit `pos`'s jump in a buffer of two bits a texel (the even bit's in x and y, the odd one's in z and w). */
 function pairAt(b: Buffer, pos: number): vec2 {
@@ -310,12 +311,20 @@ function pairAt(b: Buffer, pos: number): vec2 {
   return vec2(mix(vec2(t.xy), vec2(t.zw), pos - h * 2))
 }
 
+/** The code at bit `pos`: where the next one starts (x), the cosines it covers (y), its run of zeros (z), its level (w). */
+function stepAt(pos: number): vec4 {
+  const t = pairAt(steps, pos)
+  const level = over(t.y, 128)
+  const cover = t.y - level * 128
+  return vec4(t.x, cover, cover - 1, level - 1024)
+}
+
 /** Four codes on from bit `pos`: where the fifth starts (x), the cosines the four cover (y). */
 function four(pos: number): vec2 {
-  const a = jumpFrom(steps, pos)
-  const b = jumpFrom(steps, a.x)
-  const c = jumpFrom(steps, b.x)
-  const d = jumpFrom(steps, c.x)
+  const a = stepAt(pos)
+  const b = stepAt(a.x)
+  const c = stepAt(b.x)
+  const d = stepAt(c.x)
   return vec2(d.x, a.y + b.y + c.y + d.y)
 }
 
@@ -358,14 +367,14 @@ function lift(start: number, k: number): vec2 {
   w = hop(pairAt(jump4, w.x), w, k)
   w = hop(pairAt(jump4, w.x), w, k)
   w = hop(pairAt(jump4, w.x), w, k)
-  w = hop(vec2(jumpFrom(steps, w.x).xy), w, k)
-  w = hop(vec2(jumpFrom(steps, w.x).xy), w, k)
-  return hop(vec2(jumpFrom(steps, w.x).xy), w, k)
+  w = hop(vec2(stepAt(w.x).xy), w, k)
+  w = hop(vec2(stepAt(w.x).xy), w, k)
+  return hop(vec2(stepAt(w.x).xy), w, k)
 }
 
 /** Where a block starting at bit `pos` would end: past the code that holds its last cosine. */
 function endOf(pos: number): number {
-  return jumpFrom(steps, lift(pos, 63).x).x
+  return stepAt(lift(pos, 63).x).x
 }
 
 /** For each bit, where a block starting there would end; four bits a texel. */
@@ -396,14 +405,14 @@ const starts: Buffer = buffer({ size: [BW, LINES], float: 32, filter: 'nearest',
 
 /** One code on from `w` (where a code starts, the cosines before it) when the one there ends before cosine k. */
 function onTo(w: vec2, k: number): vec2 {
-  const e = jumpFrom(steps, w.x)
+  const e = stepAt(w.x)
   const take = step(w.y + e.y, k + 0.5)
   return vec2(mix(w.x, e.x, take), w.y + e.y * take)
 }
 
 /** Cosine k's level times its step, for `w` the code that holds it: 0 in a run of zeros, past the block's end, or where its bits did not read back. */
 function levelOf(w: vec2, k: number, q: number): number {
-  const e = jumpFrom(steps, w.x)
+  const e = stepAt(w.x)
   return e.w * q * (1 - step(0.5, abs(w.y + e.z - k))) * (1 - step(63.5, e.y)) * fineAt(w.x)
 }
 
@@ -658,7 +667,7 @@ const starList: Buffer = buffer({ size: [2048, 1], float: 32, filter: 'nearest',
 })
 
 /** For each texel of the stars' grid (y up): 1 + the star whose centre is in it, else 0. The converter keeps one a texel. */
-const starGrid: Buffer = buffer({ size: [SW, SH], float: 32, filter: 'nearest', once: true }, p => {
+const starGrid: Buffer = buffer({ size: [SW, SH], float: 16, filter: 'nearest', once: true }, p => {
   const row = starRows.at(vec2(SH - 1 - p.cell.y, 0))
   let found = 0
   for (let k = 0; k < ROW_STARS; k++) {
