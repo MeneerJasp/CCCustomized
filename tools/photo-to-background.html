@@ -26,9 +26,9 @@
 
   A background in the desktop app may also be many drawings, about 16 million characters in all, so the page also
   makes a full-quality version: the photo pixel for pixel at up to 1920 x 1080 (brightness exact at every pixel,
-  colour every 4), in about 120 drawings the app draws as they are. It saves both in one .ccc-photo file: a line
-  saying how many drawings follow, the drawing above, then one drawing a line. CCCustomized keeps the drawings in its
-  data folder and shows them on the desktop; phones get the drawing above.
+  colour every 4), in about 120 drawings the app lays one over another, each holding its own band of rows. It saves
+  both in one .ccc-photo file: a line saying how many drawings follow, the drawing above, then one drawing a line.
+  CCCustomized keeps the drawings in its data folder and shows them on the desktop; phones get the drawing above.
   Runs entirely in this page: nothing is uploaded.
 -->
 <style>
@@ -711,17 +711,21 @@ async function verify(svg, code, stars) {
 }
 
 // ---- Full quality: the photo itself, for the desktop app. A background there may be many drawings (each at most
-// 131,072 characters, about 16 million in all), so the photo goes pixel for pixel into rows of drawings the app draws
-// as they are, with no shader. Each row of pixels is a few segments of a grey ramp (256 one-pixel stripes of a
+// 131,072 characters, about 16 million in all), so the photo goes pixel for pixel into bands of rows, one drawing
+// each, with no shader. The app lays every drawing of a background over the whole window, one over another, so each
+// is the whole photo (covering the window as a photo does) with only its own band drawn and the rest left clear.
+// Each row of pixels is a few segments of a grey ramp (256 one-pixel stripes of a
 // pattern: a gradient's dithering would blur fine lines) run through feComponentTransfer: the brightness in red, one
 // table entry a pixel; the two colour differences in green and blue, one entry every 4 pixels, linear between (as
 // JPEG keeps colour coarser than brightness); a matrix on the whole drawing turns that back into RGB.
 /** Characters for all the drawings: under the engine's 16 million for one background, with room for the rest. */
 const TILES_BUDGET = 15000000
-/** Characters for one drawing, under the app's 131,072. */
+/** Characters for one drawing as the app writes it out, under its 131,072. */
 const TILE_BUDGET = 130000
 /** The pack's first line: its version, how many drawings follow the photo's own, and the colour behind them. */
-const PACK_HEAD = 'ccc-photo 1'
+const PACK_HEAD = 'ccc-photo 2'
+/** A drawing's length once the app has written it out again before drawing it: every `<x/>` becomes `<x></x>`. */
+const drawnLength = s => s.length + [...s.matchAll(/<(\w+)[^<>]*\/>/g)].reduce((n, m) => n + m[1].length + 2, 0)
 const TILE_VALUE = Array.from({ length: 256 }, (_, b) => {
   if (b === 0) return '.0'
   if (b === 255) return '1 '
@@ -765,16 +769,18 @@ function tilesOf(img, dw, dh) {
     }
     return { defs, uses }
   }
-  const head = rows => `<svg xmlns="http://www.w3.org/2000/svg" width="${dw * 10}" height="${rows * 10}" viewBox="0 0 ${dw} ${rows}" preserveAspectRatio="none" color-interpolation-filters="sRGB"><defs>${ramp}<filter id="rgb" filterUnits="userSpaceOnUse" x="0" y="0" width="${dw}" height="${rows}"><feColorMatrix type="matrix" values="${TILE_MATRIX}"/></filter></defs><g filter="url(#rgb)" shape-rendering="crispEdges">`
+  // The colour filter reaches one row past the band: its last row, two high, lies under the next band's first.
+  const head = (top, rows) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dw} ${dh}" preserveAspectRatio="xMidYMid slice" color-interpolation-filters="sRGB"><g transform="translate(0 ${top})"><defs>${ramp}<filter id="rgb" filterUnits="userSpaceOnUse" x="0" y="0" width="${dw}" height="${rows + 1}"><feColorMatrix type="matrix" values="${TILE_MATRIX}"/></filter></defs><g filter="url(#rgb)" shape-rendering="crispEdges">`
+  const tail = '</g></g></svg>'
   const tiles = []
   for (let y = 0; y < dh;) {
-    let defs = '', uses = '', r = 0
+    let defs = '', uses = '', r = 0, size = drawnLength(head(dh, dh)) + tail.length
     for (; y + r < dh; r++) {
-      const row = rowOf(y + r, y)
-      if (r > 0 && head(r + 1).length + defs.length + uses.length + row.defs.length + row.uses.length + 20 > TILE_BUDGET) break
-      defs += row.defs; uses += row.uses
+      const row = rowOf(y + r, y), more = drawnLength(row.defs) + drawnLength(row.uses)
+      if (r > 0 && size + more > TILE_BUDGET) break
+      defs += row.defs; uses += row.uses; size += more
     }
-    tiles.push(`${head(r).replace('<defs>', '<defs>' + defs)}${uses}</g></svg>`)
+    tiles.push(`${head(y, r).replace('<defs>', '<defs>' + defs)}${uses}${tail}`)
     y += r
   }
   let sum = [0, 0, 0]
@@ -786,7 +792,7 @@ function tilesOf(img, dw, dh) {
 function fullQuality(img) {
   for (const dw of [1920, 1792, 1664, 1536, 1408, 1280, 1024]) {
     const t = tilesOf(img, dw, dw * 9 / 16)
-    if (t.chars <= TILES_BUDGET && t.tiles.every(s => s.length <= TILE_BUDGET)) return t
+    if (t.chars <= TILES_BUDGET && t.tiles.every(s => drawnLength(s) <= TILE_BUDGET)) return t
   }
   throw new Error('The full-quality version did not fit.')
 }

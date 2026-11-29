@@ -8,8 +8,8 @@ import { start, world } from './helpers'
 const photo = (colour: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" width="100%" height="87%" viewBox="0 0 128 72" preserveAspectRatio="xMidYMid meet"><rect width="128" height="72" fill="#${colour}"/></svg><svg id="ccc-data" y="87%" width="100%" height="13%"><rect width="1" height="1"/></svg></svg>`
 const tile = (i: number, pad = 0) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="19200" height="10" viewBox="0 0 1920 1"><rect width="1920" height="1" fill="#${String(i).padStart(6, '0')}"/>${'<g/>'.repeat(pad)}</svg>`
-const pack = (svg: string, tiles: string[], count = tiles.length) => [`ccc-photo 1 ${count} #102030`, svg, ...tiles].join('\n')
+  `<svg xmlns="http://www.w3.org/2000/svg" width="19200" height="10" viewBox="0 0 1920 1"><rect width="1920" height="1" fill="#${String(i).padStart(6, '0')}"/>${'<g></g>'.repeat(pad)}</svg>`
+const pack = (svg: string, tiles: string[], count = tiles.length) => [`ccc-photo 2 ${count} #102030`, svg, ...tiles].join('\n')
 
 const DATA = 'C:\\Users\\me\\.claude\\plugins\\data\\cccustomized'
 
@@ -56,12 +56,17 @@ test('a pack is read back whole, and a damaged one is named', () => {
   expect(parsePack(pack(svg, [tile(1), '<svg><image/></svg>']))).toMatchObject({ error: expect.stringContaining('<image>') })
   expect(parsePack(pack('<svg/>', tiles))).toMatchObject({ error: expect.stringContaining('photo drawing') })
   expect(parsePack(svg)).toMatchObject({ error: expect.stringContaining('.ccc-photo') })
+  expect(parsePack(pack(svg, tiles).replace('ccc-photo 2', 'ccc-photo 1'))).toMatchObject({ error: expect.stringContaining('older converter') })
+  // The app writes every <x/> out as <x></x> before drawing, and leaves out a drawing that grows past 131,072.
+  const swells = tile(3).replace('</svg>', `${'<g/>'.repeat(30_000)}</svg>`)
+  expect(swells.length).toBeLessThan(131_072)
+  expect(parsePack(pack(svg, [tile(1), swells]))).toMatchObject({ error: expect.stringContaining('too large') })
 })
 
 // Five million characters through the tool and the backdrop: longer than the usual 5 s under a loaded machine.
 test('a .ccc-photo given to the look tool: the photo is applied and its drawings kept in the data folder, in pieces under 4 MiB', { timeoutMs: 30_000 }, async ($, on) => {
   const { stored } = world(on)
-  const svg = photo('445566'), tiles = Array.from({ length: 40 }, (_, i) => tile(i, 32_000))
+  const svg = photo('445566'), tiles = Array.from({ length: 40 }, (_, i) => tile(i, 18_000))
   const written = disk(on, { 'C:/photos/landscape.ccc-photo': pack(svg, tiles) })
   await start($)
   const ran = await lookTool($, 'C:/photos/landscape.ccc-photo')
@@ -96,7 +101,8 @@ test('a damaged .ccc-photo is refused and nothing changes', async ($, on) => {
 test('full-quality drawings kept from an earlier session are read from the data folder; without them the photo plays as before', async ($, on) => {
   const svg = photo('667788'), tiles = [tile(7), tile(8), tile(9)]
   const dir = `${DATA.replace(/\\/g, '/')}/photos/${packId(svg)}`
-  disk(on, { [`${dir}-0.txt`]: [`ccc-photo 1 3 #405060`, tiles[0], tiles[1]].join('\n'), [`${dir}-1.txt`]: tiles[2] ?? '' })
+  // A third file, left by an earlier and longer save of the same photo, is not read.
+  disk(on, { [`${dir}-0.txt`]: [`ccc-photo 2 3 #405060`, tiles[0], tiles[1]].join('\n'), [`${dir}-1.txt`]: tiles[2] ?? '', [`${dir}-2.txt`]: tile(5) })
   world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Old', svg } } })
   await start($)
   const desk = await $.ui.mount(backdrop('desktop'))

@@ -31,13 +31,13 @@ export function registerBackdrop(on: On): void {
     }
     // Backdrops are drawn by the desktop and phone apps alone; narrowing the surface narrows the element table.
     if (svg === undefined || (e.surface !== 'desktop' && e.surface !== 'mobile')) return next(e)
-    // A photo converted at full quality: on the desktop its own drawings, pixel for pixel, a band of rows each,
-    // stacked across the window. They hold still, so no quality level or shader applies.
+    // A photo converted at full quality: on the desktop its own drawings, pixel for pixel. The app lays each over the
+    // whole window, and each draws its own band of rows. They hold still, so no quality level or shader applies.
     const full = scene === 'ccc-custom' && e.surface === 'desktop' && isPhoto(svg) ? await fullPhotoOf($, svg) : null
     if (full) {
       const { Box, Svg } = $.ui.resolve(e)
       return (
-        <Box width="100%" height="100%" flexDirection="column" justifyContent="center" overflow="hidden" backgroundColor={full.ground}>
+        <Box width="100%" height="100%" backgroundColor={full.ground}>
           {full.tiles.map((tile, i) => (
             <Svg source={tile} alt={i === 0 ? 'Your photo' : 'Your photo, continued'} />
           ))}
