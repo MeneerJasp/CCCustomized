@@ -2,7 +2,6 @@ import { atom, read } from 'claude-code'
 import type { On } from 'claude-code'
 
 import type { Look } from '../types'
-import { fullPhotoOf } from './photo-pack'
 import { isPhoto, plainPhoto, SCENE_ALT, SCENES } from './scenes'
 
 // The engine reads atoms from a const in the file that uses them, so each file declares its own (same ref and shape).
@@ -31,19 +30,6 @@ export function registerBackdrop(on: On): void {
     }
     // Backdrops are drawn by the desktop and phone apps alone; narrowing the surface narrows the element table.
     if (svg === undefined || (e.surface !== 'desktop' && e.surface !== 'mobile')) return next(e)
-    // A photo converted at full quality: on the desktop its own drawings, pixel for pixel. The app lays each over the
-    // whole window, and each draws its own band of rows. They hold still, so no quality level or shader applies.
-    const full = scene === 'ccc-custom' && e.surface === 'desktop' && isPhoto(svg) ? await fullPhotoOf($, svg) : null
-    if (full) {
-      const { Box, Svg } = $.ui.resolve(e)
-      return (
-        <Box width="100%" height="100%" backgroundColor={full.ground}>
-          {full.tiles.map((tile, i) => (
-            <Svg source={tile} alt={i === 0 ? 'Your photo' : 'Your photo, continued'} />
-          ))}
-        </Box>
-      )
-    }
     // A Live background's quality: 0 Ultra low (a still picture), 1 Low (the moving drawing alone), 2 Medium to
     // 4 Ultra high (the shader, told the level as `q`).
     // Your own background is live too: a layer that reacts to the pointer and to Claude working (shaders/custom.ts).

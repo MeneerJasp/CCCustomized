@@ -23,12 +23,6 @@
   In the desktop app hooks/shaders/photo.ts reads it all back, smooths the cells into a photo and adds the detail
   (its block seams smoothed).
   Everywhere else (phones, previews) the photo shows alone, softly blurred, without the strip.
-
-  A background in the desktop app may also be many drawings, about 16 million characters in all, so the page also
-  makes a full-quality version: the photo pixel for pixel at up to 1920 x 1080 (brightness exact at every pixel,
-  colour every 4), in about 120 drawings the app lays one over another, each holding its own band of rows. It saves
-  both in one .ccc-photo file: a line saying how many drawings follow, the drawing above, then one drawing a line.
-  CCCustomized keeps the drawings in its data folder and shows them on the desktop; phones get the drawing above.
   Runs entirely in this page: nothing is uploaded.
 -->
 <style>
@@ -56,7 +50,7 @@
 </style>
 <main>
   <h1>Photo to background</h1>
-  <p>Choose a photo for CCCustomized. It is redrawn as 128 × 72 coloured cells, small enough for the app's limit for a background drawing, with a thin strip of packed detail along the bottom. The desktop app shows it at full quality, pixel for pixel at up to 1920 × 1080; on your phone it shows softly blurred, without the strip. Everything happens in this page: nothing is uploaded.</p>
+  <p>Choose a photo for CCCustomized. It is redrawn as 128 × 72 coloured cells, small enough for the app's limit for a background drawing, with a thin strip of packed detail along the bottom. In the desktop app the background reads both back into a sharp photo and brings it to life; on your phone it shows softly blurred, without the strip. Everything happens in this page: nothing is uploaded.</p>
   <div class="pick">
     <label class="drop" id="drop" tabindex="0">Drop a photo here, or press to choose one
       <input type="file" id="file" accept="image/*" hidden>
@@ -69,10 +63,10 @@
     <figure><div class="frame" id="svg"></div><figcaption>Where shaders don't play: your phone</figcaption></figure>
   </div>
   <div class="actions">
-    <button class="main" id="download" disabled>Download background.ccc-photo</button>
+    <button class="main" id="download" disabled>Download background.svg</button>
     <button id="copy" disabled>Copy the drawing</button>
   </div>
-  <p style="margin-top:16px">Then tell Claude where you saved it: “use Downloads/background.ccc-photo as my CCCustomized background”. CCCustomized reads the file itself.</p>
+  <p style="margin-top:16px">Then tell Claude where you saved it: “use Downloads/background.svg as my CCCustomized background”. CCCustomized reads the file itself.</p>
 </main>
 <script>
 // Must match hooks/shaders/photo.ts.
@@ -710,93 +704,6 @@ async function verify(svg, code, stars) {
   return notes
 }
 
-// ---- Full quality: the photo itself, for the desktop app. A background there may be many drawings (each at most
-// 131,072 characters, about 16 million in all), so the photo goes pixel for pixel into bands of rows, one drawing
-// each, with no shader. The app lays every drawing of a background over the whole window, one over another, so each
-// is the whole photo (covering the window as a photo does) with only its own band drawn and the rest left clear.
-// Each row of pixels is a few segments of a grey ramp (256 one-pixel stripes of a
-// pattern: a gradient's dithering would blur fine lines) run through feComponentTransfer: the brightness in red, one
-// table entry a pixel; the two colour differences in green and blue, one entry every 4 pixels, linear between (as
-// JPEG keeps colour coarser than brightness); a matrix on the whole drawing turns that back into RGB.
-/** Characters for all the drawings: under the engine's 16 million for one background, with room for the rest. */
-const TILES_BUDGET = 15000000
-/** Characters for one drawing as the app writes it out, under its 131,072. */
-const TILE_BUDGET = 130000
-/** The pack's first line: its version, how many drawings follow the photo's own, and the colour behind them. */
-const PACK_HEAD = 'ccc-photo 2'
-/** A drawing's length once the app has written it out again before drawing it: every `<x/>` becomes `<x></x>`. */
-const drawnLength = s => s.length + [...s.matchAll(/<(\w+)[^<>]*\/>/g)].reduce((n, m) => n + m[1].length + 2, 0)
-const TILE_VALUE = Array.from({ length: 256 }, (_, b) => {
-  if (b === 0) return '.0'
-  if (b === 255) return '1 '
-  const lo = (b + 0.05) / 255, hi = (b + 0.95) / 255
-  for (let k = 1; k <= 4; k++) { const n = Math.ceil(lo * 10 ** k); if (n / 10 ** k <= hi) return String(n / 10 ** k).replace(/^0/, '') }
-})
-const TILE_MATRIX = '1 0 1.5748 0 -.7874 1 -.18733 -.46812 0 .32772 1 1.8556 0 0 -.9278 0 0 0 1 0'
-/** The photo at dw x dh as drawings of whole rows: `{ tiles, chars, ground }`. */
-function tilesOf(img, dw, dh) {
-  const c = document.createElement('canvas'); c.width = dw; c.height = dh
-  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'
-  const sw = img.naturalWidth, sh = img.naturalHeight
-  let sx = 0, sy = 0, w = sw, h = sh
-  if (sw / sh > dw / dh) { w = sh * dw / dh; sx = (sw - w) / 2 } else { h = sw * dh / dw; sy = (sh - h) / 2 }
-  g.drawImage(img, sx, sy, w, h, 0, 0, dw, dh)
-  const px = g.getImageData(0, 0, dw, dh).data
-  const q8 = v => Math.max(0, Math.min(255, Math.round(v)))
-  const at = (x, y, k) => px[(y * dw + Math.min(dw - 1, x)) * 4 + k]
-  const lum = (x, y) => 0.2126 * at(x, y, 0) + 0.7152 * at(x, y, 1) + 0.0722 * at(x, y, 2)
-  // Equal segments of at most 256 pixels; stripe v of the ramp sits in the middle of the tables' step v.
-  const segs = Math.ceil(dw / 256), S = Math.ceil(dw / segs), m = Math.round(S / 4) + 1
-  const level = v => Math.round((v + 0.5) * 255 / S)
-  for (let v = 0; v < S; v++) if (Math.min(S - 1, Math.floor(level(v) / 255 * S)) !== v) throw new Error('ramp step ' + v)
-  const grey = v => '#' + level(v).toString(16).padStart(2, '0').repeat(3)
-  const ramp = `<pattern id="g" patternUnits="userSpaceOnUse" width="${S}" height="1" shape-rendering="crispEdges">${Array.from({ length: S }, (_, v) => `<path fill="${grey(v)}" d="M${v} 0h1v1h-1z"/>`).join('')}</pattern>`
-  const rowOf = (y, top) => {
-    let defs = '', uses = ''
-    for (let s = 0; s < segs; s++) {
-      const a = s * S, n = Math.min(S, dw - a)
-      let ty = '', tb = '', tr = ''
-      for (let i = 0; i < S; i++) ty += TILE_VALUE[q8(lum(a + Math.min(n - 1, i), y))]
-      for (let j = 0; j < m; j++) {
-        const xc = Math.round(j * S / (m - 1) - 0.5)
-        let b = 0, r = 0
-        for (let d = -1; d <= 1; d++) { const x = a + Math.min(n - 1, Math.max(0, xc + d)), l = lum(x, y); b += (at(x, y, 2) - l) / 1.8556; r += (at(x, y, 0) - l) / 1.5748 }
-        tb += TILE_VALUE[q8(b / 3 + 127.5)]; tr += TILE_VALUE[q8(r / 3 + 127.5)]
-      }
-      defs += `<filter id="f${y}_${s}"><feComponentTransfer><feFuncR type="discrete" tableValues="${ty}"/><feFuncG type="table" tableValues="${tb}"/><feFuncB type="table" tableValues="${tr}"/></feComponentTransfer></filter>`
-      // two rows high: the next row covers the lower one, so no seam shows between rows at any scale
-      uses += `<path fill="url(#g)" filter="url(#f${y}_${s})" d="M${a} ${y - top}h${n}v2h-${n}z"/>`
-    }
-    return { defs, uses }
-  }
-  // The colour filter reaches one row past the band: its last row, two high, lies under the next band's first.
-  const head = (top, rows) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dw} ${dh}" preserveAspectRatio="xMidYMid slice" color-interpolation-filters="sRGB"><g transform="translate(0 ${top})"><defs>${ramp}<filter id="rgb" filterUnits="userSpaceOnUse" x="0" y="0" width="${dw}" height="${rows + 1}"><feColorMatrix type="matrix" values="${TILE_MATRIX}"/></filter></defs><g filter="url(#rgb)" shape-rendering="crispEdges">`
-  const tail = '</g></g></svg>'
-  const tiles = []
-  for (let y = 0; y < dh;) {
-    let defs = '', uses = '', r = 0, size = drawnLength(head(dh, dh)) + tail.length
-    for (; y + r < dh; r++) {
-      const row = rowOf(y + r, y), more = drawnLength(row.defs) + drawnLength(row.uses)
-      if (r > 0 && size + more > TILE_BUDGET) break
-      defs += row.defs; uses += row.uses; size += more
-    }
-    tiles.push(`${head(y, r).replace('<defs>', '<defs>' + defs)}${uses}${tail}`)
-    y += r
-  }
-  let sum = [0, 0, 0]
-  for (let i = 0; i < dw * dh; i++) for (let k = 0; k < 3; k++) sum[k] += px[i * 4 + k]
-  const ground = '#' + sum.map(v => Math.round(v / (dw * dh)).toString(16).padStart(2, '0')).join('')
-  return { tiles, chars: tiles.reduce((a, t) => a + t.length, 0), ground, dw, dh }
-}
-/** The largest full-quality version that fits: 1920 x 1080 for most photos. */
-function fullQuality(img) {
-  for (const dw of [1920, 1792, 1664, 1536, 1408, 1280, 1024]) {
-    const t = tilesOf(img, dw, dw * 9 / 16)
-    if (t.chars <= TILES_BUDGET && t.tiles.every(s => drawnLength(s) <= TILE_BUDGET)) return t
-  }
-  throw new Error('The full-quality version did not fit.')
-}
-
 /** The background for a loaded <img>: `{ svg, plain, ref, rec, report }`. */
 async function photoToBackground(img, rule) {
   status('Finding the stars…'); await pause()
@@ -827,12 +734,9 @@ async function photoToBackground(img, rule) {
   const notes = await verify(svg, code, stars)
   const d = { qy: code.qy, qc: code.qc, y: code.ly.map(v => v * code.qy), b: code.lb.map(v => v * code.qc), r: code.lr.map(v => v * code.qc) }
   const rec = compose(cells, d, RW, RH, stars)
-  status('Drawing the full-quality version…'); await pause()
-  const full = fullQuality(img), parts = [`${PACK_HEAD} ${full.tiles.length} ${full.ground}`, svg, ...full.tiles]
-  if (parts.some(p => p.includes('\n'))) throw new Error('A drawing holds a line break.')
   return {
-    svg, pack: parts.join('\n'), plain: soft(best.cells), ref, rec,
-    report: `${best.k} colours, ${stars.length} stars and ${(SEGS * PAYLOAD).toLocaleString()} bytes of detail, ${svg.length.toLocaleString()} characters, ${psnr(ref, rec).toFixed(1)} dB from the photo (${psnr(ref, upsample(cells, W, H, RW, RH, 3)).toFixed(1)} dB without the detail); ${notes.join(', ')}; full quality ${full.dw} × ${full.dh} in ${full.tiles.length} drawings (${(full.chars / 1e6).toFixed(1)} million characters)`,
+    svg, plain: soft(best.cells), ref, rec,
+    report: `${best.k} colours, ${stars.length} stars and ${(SEGS * PAYLOAD).toLocaleString()} bytes of detail, ${svg.length.toLocaleString()} characters, ${psnr(ref, rec).toFixed(1)} dB from the photo (${psnr(ref, upsample(cells, W, H, RW, RH, 3)).toFixed(1)} dB without the detail); ${notes.join(', ')}`,
   }
 }
 
@@ -865,7 +769,7 @@ drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add(
 drop.addEventListener('dragleave', () => drop.classList.remove('over'))
 drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) load(URL.createObjectURL(f)).catch(fail) })
 document.getElementById('download').addEventListener('click', () => {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([made.pack], { type: 'text/plain' })); a.download = 'background.ccc-photo'; a.click()
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([made.svg], { type: 'image/svg+xml' })); a.download = 'background.svg'; a.click()
 })
 document.getElementById('copy').addEventListener('click', async () => { await navigator.clipboard.writeText(made.svg); status('Copied.') })
 // ?src= converts a picture from this page's own site, for trying it out.
