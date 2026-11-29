@@ -14,7 +14,7 @@ import type { Buffer } from 'claude-code/shader'
 // start, and any block's start a walk of jumps along its row. The cells are smoothed into a photo again (Catmull-Rom,
 // the way photo editors enlarge), the cosines turned back into detail, their block seams smoothed, and both added,
 // then sharpened a little as a photo editor would (no grain: it read as noise). It covers the whole window. A row of
-// Braille that did not read back (its check fails: a window under about 1440 x 860, or no Segoe UI Symbol) adds
+// Braille that did not read back (its check fails: a window under about 1440 x 810, or no Segoe UI Symbol) adds
 // nothing of its blocks; the photo stays, softer.
 // Then it is brought to life: it sits a little deeper than the window and shifts with the pointer, the lower part
 // (nearer) more than the top (farther), as if seen through glass; slow cloud shadows drift over it (Medium up); its
@@ -52,7 +52,8 @@ const SH = 360
  * The Braille: a drawing VW x VH units stretched over the window, in Segoe UI Symbol at size 1000 under a scale (its
  * outline unhinted). In the drawing's units: its two columns of dots, the cells' pitch (drawn closer than the font
  * sets them, so every column of dots is as far from the next), the dots' pitch down, how far under a row's top its
- * first dots sit; a row's height.
+ * first dots sit; a row's height, a quarter of a pitch more than its dots (rows land on whole pixels, so two can come
+ * a pixel closer than drawn: without the room one row's dots ran into the next's).
  */
 const VW = 1920
 const VH = 1080
@@ -62,24 +63,23 @@ const COL1 = 0.51374 * EM
 const ADV = 2 * (COL1 - COL0)
 const PITCH = 0.266645 * EM
 const PAD = 0.14 * EM
-const ROW_H = 4 * PITCH
+const ROW_H = 4.25 * PITCH
 /**
  * Rows of each layer (as many as fit down), from the top. The cells sit in the top right corner, a share PF of the
- * drawing each way, and the first SHORT rows stop short of them. A row: a full cell (it finds the row's true height),
- * the byte the row is XORed with (no cell may be blank: a blank one is narrower), its bytes (DATA, SDATA in a short
+ * drawing each way, and the first SHORT rows stop short of them. A row: a full cell, the byte the row is XORed with (no cell may be blank: a blank one is narrower), its bytes (DATA, SDATA in a short
  * row), a check on them.
  */
-const ROWS = 101
+const ROWS = 95
 const PF = 0.3
-const SHORT = 31
+const SHORT = 29
 const DATA = 347
 const SDATA = 241
 const LAYER = SHORT * SDATA + (ROWS - SHORT) * DATA
 const SEGS = 3 * ROWS
 const NBYTES = 3 * LAYER
 const NBITS = NBYTES * 8
-/** A dot counts as there from this much of full colour (measured: a dot gives 0.36 or more, a gap 0.04 or less). */
-const ON = 0.2
+/** A dot counts as there from this much of full colour (measured down to 1440 x 810, each height found: a dot gives 0.30 or more, a gap 0.16 or less). */
+const ON = 0.22
 /**
  * Stars, which the converter takes out of the photo and the shader draws back sharp: their count is in the head (11
  * bits). They sit at the end of the bytes in order along the rows of the stars' grid, the first star last, 28 bits
@@ -93,7 +93,7 @@ const END = NBITS
  * The layout's mark, in the head. A drawing made by an older converter has another there, and gets no detail rather
  * than the wrong bits read as detail.
  */
-const FORMAT = 169
+const FORMAT = 170
 /** Rows of blocks in the order packed: the brightness's (BH of BW blocks), the blue's, the red's (CBH of CBW). */
 const LINES = BH + 2 * CBH
 /**
@@ -109,9 +109,9 @@ const TABLES = STARTS + LINES * START_BITS
 const MAXLEN = 12
 /** The buffers that hold a texel a byte (WW x WH) and a texel a bit (PW x PH): at least NBYTES and NBITS of them. */
 const WW = 2048
-const WH = 47
+const WH = 44
 const PW = 2048
-const PH = 376
+const PH = 352
 /** Blocks a row of `coef` holds: a row of the brightness's blocks takes two. */
 const HALF = BW / 2
 /** How much deeper than the window the photo sits, so it can shift without showing an edge. */
@@ -122,7 +122,10 @@ function cellPoints(): number {
   return max(size.x / W, size.y / H)
 }
 
-/** The drawing's colour at a cell's centre; `cell` counts cells, y up, kept to the cells (as the converter reads them). */
+/**
+ * The drawing's colour at a point of the cells (`cell` counts cells, y up), kept to the cells' centres. The blur the
+ * cells have where no shader plays is off in this copy, so a cell's centre is its own colour, as the converter takes it.
+ */
 function read(cell: vec2): vec3 {
   const c = vec2(clamp(cell, vec2(0.5), vec2(W - 0.5, H - 0.5)))
   return vec3(scene.sample(vec2(vec2(c / vec2(W, H)) * PF + (1 - PF))).rgb)
@@ -142,59 +145,111 @@ function ink(layer: number, g: number, r: number, cx: number, i: number, o: numb
 }
 
 /**
- * A row of text lands on a whole pixel, up to half a pixel from where it was put. Each row starts with a full cell:
- * this finds the shift (x: layer, y: row) at which its eight dots are brightest, in the drawing's units.
+ * A row of text lands on a whole pixel, and at some sizes the font draws its dots a little off where they should be,
+ * each of a row's four heights of dots its own way. This finds each (x 0 to 3: which of the four; y: the row, layer *
+ * ROWS + row), in the drawing's units: where the row's dots differ most from cell to cell (every third cell, at 21
+ * heights up to half a dot's pitch either way), which is where the dots are rather than between them. And (x 4) one
+ * shift for all four, at which the row's full first cell is brightest: in a small window, where the dots run into
+ * each other, rows read best so. Each row is read both ways, and keeps the one its check passes.
  */
-const shift: Buffer = buffer({ size: [3, ROWS], float: 32, filter: 'nearest', once: true }, p => {
+const rise: Buffer = buffer({ size: [5, SEGS], float: 32, filter: 'nearest', once: true }, p => {
+  const layer = over(p.cell.y, ROWS)
+  const r = p.cell.y - layer * ROWS
+  const len = SDATA + (DATA - SDATA) * step(SHORT - 0.5, r)
   let best = -1
   let at = 0
-  for (let k = 0; k < 7; k++) {
-    const o = (k - 3) * 0.1 * PITCH
-    let sum = 0
-    for (let i = 0; i < 4; i++) {
-      sum = sum + ink(p.cell.x, 0, p.cell.y, COL0, i, o) + ink(p.cell.x, 0, p.cell.y, COL1, i, o)
+  if (p.cell.x > 3.5) {
+    for (let k = 0; k < 7; k++) {
+      const o = (k - 3) * 0.1 * PITCH
+      let sum = 0
+      for (let i = 0; i < 4; i++) {
+        sum = sum + ink(layer, 0, r, COL0, i, o) + ink(layer, 0, r, COL1, i, o)
+      }
+      if (sum > best) {
+        best = sum
+        at = o
+      }
     }
-    if (sum > best) {
-      best = sum
-      at = o
+  } else {
+    for (let k = 0; k < 21; k++) {
+      const o = (k - 10) * 0.05 * PITCH
+      let sum = 0
+      let sq = 0
+      let n = 0
+      // every third cell from the XOR byte to the check, up to 117 of them, as 2 x 59: a loop runs at most 64 turns.
+      for (let a = 0; a < 2; a++) {
+        for (let m = 0; m < 59; m++) {
+          const g = 1 + (a * 59 + m) * 3
+          const there = step(g + 0.5, len + 3)
+          const v0 = ink(layer, g, r, COL0, p.cell.x, o)
+          const v1 = ink(layer, g, r, COL1, p.cell.x, o)
+          sum = sum + (v0 + v1) * there
+          sq = sq + (v0 * v0 + v1 * v1) * there
+          n = n + 2 * there
+        }
+      }
+      const spread = sq / n - (sum / n) * (sum / n)
+      if (spread > best) {
+        best = spread
+        at = o
+      }
     }
   }
   return vec4(at, 0, 0, 1)
 })
 
-/** Every cell of every row after its full one, as its byte over 255: x the cell - 1 (0 the row's XOR byte), y the row (layer * ROWS + row). */
+/** Cell g of row r's byte, its four heights of dots `h` (Unicode's order: dots 1, 2, 3 down the left, 4, 5, 6 down the right, then 7 and 8 under them). */
+function cellByte(layer: number, g: number, r: number, h: vec4): number {
+  const bit = (cx: number, i: number, o: number): number => step(ON, ink(layer, g, r, cx, i, o))
+  return bit(COL0, 0, h.x) + 2 * bit(COL0, 1, h.y) + 4 * bit(COL0, 2, h.z) + 8 * bit(COL1, 0, h.x) + 16 * bit(COL1, 1, h.y) + 32 * bit(COL1, 2, h.z) + 64 * bit(COL0, 3, h.w) + 128 * bit(COL1, 3, h.w)
+}
+
+/**
+ * Every cell of every row after its full one, as its byte over 255, read at the row's four heights (r) and at its
+ * one shift (g): x the cell - 1 (0 the row's XOR byte), y the row (layer * ROWS + row).
+ */
 const glyphs: Buffer = buffer({ size: [DATA + 2, SEGS], filter: 'nearest', once: true }, p => {
   const layer = over(p.cell.y, ROWS)
   const r = p.cell.y - layer * ROWS
-  const o = shift.at(vec2(layer, r)).x
   const g = p.cell.x + 1
-  const bit = (cx: number, i: number): number => step(ON, ink(layer, g, r, cx, i, o))
-  // Unicode's order: dots 1, 2, 3 down the left, 4, 5, 6 down the right, then 7 and 8 under them.
-  const byte = bit(COL0, 0) + 2 * bit(COL0, 1) + 4 * bit(COL0, 2) + 8 * bit(COL1, 0) + 16 * bit(COL1, 1) + 32 * bit(COL1, 2) + 64 * bit(COL0, 3) + 128 * bit(COL1, 3)
-  return vec4(byte / 255, 0, 0, 1)
+  const heights = vec4(rise.at(vec2(0, p.cell.y)).x, rise.at(vec2(1, p.cell.y)).x, rise.at(vec2(2, p.cell.y)).x, rise.at(vec2(3, p.cell.y)).x)
+  return vec4(cellByte(layer, g, r, heights) / 255, cellByte(layer, g, r, vec4(rise.at(vec2(4, p.cell.y)).x)) / 255, 0, 1)
 })
 
-/** Cell x + 1 of row s, as drawn (before its row's XOR). */
-function glyphAt(x: number, s: number): number {
-  return floor(glyphs.at(vec2(x, s)).r * 255 + 0.5)
+/** Cell x + 1 of row s both ways (as drawn, before its row's XOR): at its four heights (x), at its one shift (y). */
+function bothAt(x: number, s: number): vec2 {
+  return vec2(floor(vec2(glyphs.at(vec2(x, s)).rg) * 255 + 0.5))
 }
 
-/** Each row's check: 1 where its bytes, weighed by place, match its last byte, else 0. */
+/**
+ * Each row's check, both ways: 1 where its bytes, weighed by place, match its last byte, else 0 (x: either way; y:
+ * at its four heights, the way it is then read).
+ */
 const good: Buffer = buffer({ size: [SEGS, 1], filter: 'nearest', once: true }, p => {
   const s = p.cell.x
   const len = SDATA + (DATA - SDATA) * step(SHORT - 0.5, s - over(s, ROWS) * ROWS)
-  const mask = int(glyphAt(0, s))
-  let sum = 0
+  const masks = bothAt(0, s)
+  let sum = vec2(0)
   // up to 347 bytes, as 6 x 58: a loop runs at most 64 turns.
   for (let a = 0; a < 6; a++) {
     for (let k = 0; k < 58; k++) {
       const n = a * 58 + k
-      sum = sum + (n + 1) * signed(int(glyphAt(n + 1, s)) ^ mask) * step(n + 0.5, len)
-      sum = sum - over(sum, 251) * 251
+      const t = bothAt(n + 1, s)
+      sum = vec2(sum + vec2(signed(int(t.x) ^ int(masks.x)), signed(int(t.y) ^ int(masks.y))) * ((n + 1) * step(n + 0.5, len)))
+      sum = vec2(sum - floor(vec2(sum + 0.5) / 251) * 251)
     }
   }
-  return vec4(1 - step(0.5, abs(sum - signed(int(glyphAt(len + 1, s)) ^ mask))), 0, 0, 1)
+  const last = bothAt(len + 1, s)
+  const heights = 1 - step(0.5, abs(sum.x - signed(int(last.x) ^ int(masks.x))))
+  const shifted = 1 - step(0.5, abs(sum.y - signed(int(last.y) ^ int(masks.y))))
+  return vec4(max(heights, shifted), heights, 0, 1)
 })
+
+/** Cell x + 1 of row s, as drawn (before its row's XOR), read the way its check passed. */
+function glyphAt(x: number, s: number): number {
+  const t = bothAt(x, s)
+  return mix(t.y, t.x, good.at(vec2(s, 0)).g)
+}
 
 /** Where byte p of the packed bytes is drawn: its row (x: layer * ROWS + row; each layer's short rows, then its full ones) and its place in the row (y). */
 function placeOf(p: number): vec2 {
@@ -538,28 +593,17 @@ const detail: Buffer = buffer({ size: [DW, HT], float: 16, filter: 'linear', onc
 })
 
 /**
- * A cell's colour (`n` its texel, y up). The drawing is softened a little (a blur of 0.3 cells, so it looks like a
- * photo where shaders don't play), which mixes a little of each neighbour into a cell's centre; this takes it back out
- * (the strength measured on Chromium's blur).
- */
-function cellAt(n: vec2): vec3 {
-  const c = vec2(n + 0.5)
-  const side = vec3(read(vec2(c + vec2(1, 0))) + read(vec2(c - vec2(1, 0))) + read(vec2(c + vec2(0, 1))) + read(vec2(c - vec2(0, 1))))
-  return vec3(clamp(vec3(read(c) * 1.15 - side * 0.0375), vec3(0), vec3(1)))
-}
-
-/**
  * The cells' colours, each averaged with the cells around it (5 x 5) of nearly the same colour, keeping its own
  * brightness: a palette of a few dozen colours draws a flat dark sky as blotches of its nearest darks, and their
  * average is the sky's own colour, while a real change of colour stays. The detail was worked out against these.
  */
 const tone: Buffer = buffer({ size: [W, H], filter: 'linear', once: true }, p => {
-  const c = cellAt(p.cell)
+  const c = read(vec2(p.cell + 0.5))
   let sum = vec3(0)
   let weight = 0
   for (let j = 0; j < 5; j++) {
     for (let i = 0; i < 5; i++) {
-      const n = cellAt(vec2(clamp(vec2(p.cell + vec2(i - 2, j - 2)), vec2(0), vec2(W - 1, H - 1))))
+      const n = read(vec2(p.cell + vec2(i - 1.5, j - 1.5)))
       const d = vec3(n - c)
       const w = exp(-dot(d, d) * 650.25)
       sum = vec3(sum + n * w)
@@ -747,7 +791,7 @@ function noise(p: vec2): number {
 export default shader({
   fps: 30,
   passes: [
-    shift,
+    rise,
     glyphs,
     good,
     words,

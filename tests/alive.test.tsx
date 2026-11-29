@@ -63,7 +63,7 @@ test('your own background is live on desktop: it reacts to the pointer and liven
 const CELLS = (blur: string) =>
   `<filter id="soft"><feGaussianBlur stdDeviation="${blur}"/></filter><rect width="128" height="72" fill="#336699" filter="url(#soft)"/>`
 const PHOTO =
-  '<svg xmlns="http://www.w3.org/2000/svg"><style>[shaderonly]{display:none}[whole]{transform-origin:100% 0;transform:scale(3.3333)}</style>' +
+  '<svg xmlns="http://www.w3.org/2000/svg"><style>[Whole]:not([whole]) g{filter:none}[shaderonly]{display:none}[whole]{transform-origin:100% 0;transform:scale(3.3333)}</style>' +
   '<g Whole="1"><svg id="ccc-photo" x="70%" width="30%" height="30%" viewBox="0 0 128 72" preserveAspectRatio="none">' +
   CELLS('0.3') +
   '</svg></g><svg id="ccc-data" ShaderOnly="1" width="100%" height="100%" viewBox="0 0 1920 1080" preserveAspectRatio="none"><text y="0">\u28ff\u2801\u2803</text></svg></svg>'
