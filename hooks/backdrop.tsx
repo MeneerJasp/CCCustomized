@@ -58,6 +58,8 @@ export function registerBackdrop(on: On): void {
       if (scene === 'ccc-live-dots') return <Shader module="./shaders/dots.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-lilies') return <Shader module="./shaders/lilies.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-horizon') return <Shader module="./shaders/horizon.ts" values={values}>{picture}</Shader>
+      // A photo the converter (tools/photo-to-background.html) redrew as a grid is smoothed back into a photo.
+      if (scene === 'ccc-custom' && svg.includes('id="ccc-photo"')) return <Shader module="./shaders/photo.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-custom') return <Shader module="./shaders/custom.ts" values={values}>{picture}</Shader>
     }
     return picture

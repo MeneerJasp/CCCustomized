@@ -58,6 +58,16 @@ test('your own background is live on desktop: it reacts to the pointer and liven
   await ui.unmount()
 })
 
+test('a photo redrawn by tools/photo-to-background.html is smoothed back into a photo on desktop', async ($, on) => {
+  const PHOTO = '<svg viewBox="0 0 320 200" xmlns="http://www.w3.org/2000/svg"><g id="ccc-photo"><rect width="320" height="200" fill="#336699"/></g></svg>'
+  world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Landscape', svg: PHOTO } } })
+  await start($)
+  const ui = await $.ui.mount(backdrop('ccc-custom'))
+  expect((await ui.find({ type: 'Shader' }))?.props).toMatchObject({ module: 'hooks/shaders/photo.ts', values: { q: 3, busy: 0 } })
+  expect((await ui.find({ type: 'Svg' }))?.props.source).toBe(PHOTO)
+  await ui.unmount()
+})
+
 test('on the phone your own background is the drawing alone', async ($, on) => {
   world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Mine', svg: MINE } } })
   await start($)
