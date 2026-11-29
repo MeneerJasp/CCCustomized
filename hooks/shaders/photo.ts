@@ -18,29 +18,31 @@ import type { Buffer } from 'claude-code/shader'
 
 const v = values({ q: [0, 4], busy: [0, 1] })
 
-// Must match tools/photo-to-background.html.
+// Must match tools/photo-to-background.html: the literals below. Everything else is worked out from them, as the
+// converter does, so a change of grid cannot leave a stale offset behind (one did: the coefficients read from the
+// wrong bits showed as striped blocks).
 /** The converter's grid of cells. */
 const W = 128
 const H = 72
 /** The detail's grid, and its 8 x 8 blocks. */
 const DW = 640
 const DH = 360
-const BW = 80
-const BH = 45
+const BW = DW / 8
+const BH = DH / 8
 /** The strip: 24 rows of 3 segments, each 85 cells of three bytes, its last byte a check on the rest. */
 const ROWS = 24
 const COLS = 3
-const SEGS = 72
+const SEGS = ROWS * COLS
 /** The strip's share of the window's height, along its bottom (0.45% a row); the photo covers the rest. */
-const STRIP = 0.108
+const STRIP = ROWS * 0.0045
 const CELLS = 85
-const PAYLOAD = 254
+const PAYLOAD = CELLS * 3 - 1
 /** Bit offsets in the bytes: the step, each class's widths (16 classes, 3 bits a cosine), each block's class (4 bits), the cosines. */
 const TAB = 16
-const MAP = 3088
-const DATA = 19088
+const MAP = TAB + 16 * 64 * 3
+const DATA = MAP + BW * BH * 4
 /** The segments that hold everything before the cosines. */
-const HEAD = 10
+const HEAD = floor((DATA - 1) / (PAYLOAD * 8)) + 1
 /** How much deeper than the window the photo sits, so it can shift without showing an edge. */
 const ZOOM = 1.035
 
