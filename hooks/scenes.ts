@@ -36,12 +36,15 @@ const REFUSED: [RegExp, string][] = [
  */
 export const isPhoto = (svg: string): boolean => svg.includes('<svg id="ccc-photo"') && svg.includes('<svg id="ccc-data"')
 
+/** Whether a converted photo is one the shader reads: its detail drawn as Braille (an older one packed it otherwise). */
+export const isBraillePhoto = (svg: string): boolean => isPhoto(svg) && svg.includes('<svg id="ccc-data" ShaderOnly="1"')
+
 /**
  * A converted photo as a plain drawing, for where its shader doesn't play: the photo alone, without the strip, blurred
  * a little more so its cells read as a soft photo rather than squares. Any other drawing as it is.
  */
 export function plainPhoto(svg: string): string {
-  const m = /<svg id="ccc-photo"[^>]*? viewBox="([^"]*)"[^>]*>([\s\S]*?)<\/svg><svg id="ccc-data"/.exec(svg)
+  const m = /<svg id="ccc-photo"[^>]*? viewBox="([^"]*)"[^>]*>([\s\S]*?)<\/svg>(?:<\/g>)?<svg id="ccc-data"/.exec(svg)
   if (!m) return svg
   const cells = (m[2] ?? '').replace('stdDeviation="0.3"', 'stdDeviation="0.6"')
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${m[1]}" preserveAspectRatio="xMidYMid slice">${cells}</svg>`

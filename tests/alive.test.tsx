@@ -58,17 +58,24 @@ test('your own background is live on desktop: it reacts to the pointer and liven
   await ui.unmount()
 })
 
-// The shape tools/photo-to-background.html makes: the photo's cells over the window, a strip of packed detail under them.
+// The shape tools/photo-to-background.html makes: the photo's cells, and its packed detail drawn as Braille, which an
+// HTML parse hides (the style's rule matches the lower-cased name).
 const CELLS = (blur: string) =>
-  `<filter id="soft"><feGaussianBlur stdDeviation="${blur}"/></filter><rect width="128" height="80" fill="#336699" filter="url(#soft)"/>`
+  `<filter id="soft"><feGaussianBlur stdDeviation="${blur}"/></filter><rect width="128" height="72" fill="#336699" filter="url(#soft)"/>`
 const PHOTO =
-  '<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" width="100%" height="91%" viewBox="0 0 128 80" preserveAspectRatio="xMidYMid slice">' +
+  '<svg xmlns="http://www.w3.org/2000/svg"><style>[shaderonly]{display:none}[whole]{transform-origin:100% 0;transform:scale(3.3333)}</style>' +
+  '<g Whole="1"><svg id="ccc-photo" x="70%" width="30%" height="30%" viewBox="0 0 128 72" preserveAspectRatio="none">' +
+  CELLS('0.3') +
+  '</svg></g><svg id="ccc-data" ShaderOnly="1" width="100%" height="100%" viewBox="0 0 1920 1080" preserveAspectRatio="none"><text y="0">\u28ff\u2801\u2803</text></svg></svg>'
+// Softer than the shader's read, so the cells look like a blurred photo rather than squares.
+const PLAIN = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 72" preserveAspectRatio="xMidYMid slice">${CELLS('0.6')}</svg>`
+// A photo converted before the detail was drawn as Braille: its detail in a strip along the bottom.
+const OLD_PHOTO =
+  '<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" width="100%" height="91%" viewBox="0 0 128 72" preserveAspectRatio="xMidYMid meet">' +
   CELLS('0.3') +
   '</svg><svg id="ccc-data" y="91%" width="100%" height="9%" viewBox="0 0 255 20" preserveAspectRatio="none"><rect width="255" height="20"/></svg></svg>'
-// Softer than the shader's read, so the cells look like a blurred photo rather than squares.
-const PLAIN = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 80" preserveAspectRatio="xMidYMid slice">${CELLS('0.6')}</svg>`
 
-test('a photo converted by tools/photo-to-background.html is read back into a photo on desktop, its strip of detail kept for the shader', async ($, on) => {
+test('a photo converted by tools/photo-to-background.html is read back into a photo on desktop, its packed detail kept for the shader', async ($, on) => {
   world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Landscape', svg: PHOTO } } })
   await start($)
   const ui = await $.ui.mount(backdrop('ccc-custom'))
@@ -77,7 +84,16 @@ test('a photo converted by tools/photo-to-background.html is read back into a ph
   await ui.unmount()
 })
 
-test('on the phone, where its shader does not play, a converted photo shows alone, without its strip', async ($, on) => {
+test('a photo converted before its detail was drawn as Braille shows as the plain photo on desktop, which the photo shader could not read', async ($, on) => {
+  world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Landscape', svg: OLD_PHOTO } } })
+  await start($)
+  const ui = await $.ui.mount(backdrop('ccc-custom'))
+  expect((await ui.find({ type: 'Shader' }))?.props.module).toBe('hooks/shaders/custom.ts')
+  expect((await ui.find({ type: 'Svg' }))?.props.source).toBe(PLAIN)
+  await ui.unmount()
+})
+
+test('on the phone, where its shader does not play, a converted photo shows alone, without its packed detail', async ($, on) => {
   world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Landscape', svg: PHOTO } } })
   await start($)
   const phone = await $.ui.mount({ ...backdrop('ccc-custom'), surface: 'mobile' } as never)
