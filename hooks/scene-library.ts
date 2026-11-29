@@ -878,6 +878,72 @@ const LIQUID = {
   light: { bg: '#f4f8fa', m1: '#8fe0d8', m2: '#ffb3c8', m3: '#a9bcff', m4: '#ffe79a' },
 }
 
+/** A black hole up and right of the middle: its glowing disk, the far side bent up over the shadow and under it, a
+ * thin ring at the shadow's edge, a nebula and stars behind; the shader ray traces all of it over this drawing. */
+function horizon(id: string): string {
+  const k = sceneKit(
+    id,
+    {
+      dark: { sky0: '#05060f', sky1: '#0b0712', neb1: '#5a1d74', neb2: '#0f4a66', star: '#dfe7ff', warm: '#ffd9b0', hole: '#000000', hot: '#fff4e2', disk: '#ff9a3c', deep: '#a8200c', blue: '#fff8ee', ring: '#ffe2b8', glow: '#ff7a2a' },
+      light: { sky0: '#f3efe9', sky1: '#f8f5f0', neb1: '#e9c3cf', neb2: '#c3d6e8', star: '#3a3d52', warm: '#6b5146', hole: '#0b0a0e', hot: '#fff1cf', disk: '#e39a2c', deep: '#b8541a', blue: '#fbe7b5', ring: '#c97a1a', glow: '#f0b04a' },
+    },
+    523,
+  )
+  const s = sky(k)
+  const cx = 1300, cy = 370, sh = 75
+  // Stars, kept off the hole and its disk; a few brighter ones with a soft glow.
+  let dim = '', bright = ''
+  for (let i = 0; i < 190; i++) {
+    const x = k.between(0, 1600), y = k.between(0, 1000)
+    if (Math.hypot((x - cx) / 300, (y - cy) / 170) < 1) continue
+    dim += `<circle cx="${Math.round(x)}" cy="${Math.round(y)}" r="${k.between(0.5, 1.3)}"/>`
+  }
+  for (let i = 0; i < 14; i++) {
+    const x = Math.round(k.between(40, 1560)), y = Math.round(k.between(30, 970))
+    if (Math.hypot((x - cx) / 320, (y - cy) / 190) < 1) continue
+    bright += `<circle cx="${x}" cy="${y}" r="7" fill="${k.url('spark')}"/><circle ${k.f('star')} cx="${x}" cy="${y}" r="1.7"/>`
+  }
+  const disk = (rx: number, ry: number) =>
+    `M${cx - rx},${cy}A${rx},${ry} 0 1 0 ${cx + rx},${cy}A${rx},${ry} 0 1 0 ${cx - rx},${cy}Z` +
+    `M${cx - 87},${cy}A87,15 0 1 1 ${cx + 87},${cy}A87,15 0 1 1 ${cx - 87},${cy}Z`
+  const defs =
+    s.defs +
+    glow(k, 'neb-a', 'neb1', 0.55, 0.22) +
+    glow(k, 'neb-b', 'neb2', 0.5, 0.2) +
+    glow(k, 'spark', 'star', 0.35) +
+    glow(k, 'aura', 'glow', 0.32, 0.1) +
+    `<radialGradient ${k.id('disk')} gradientUnits="userSpaceOnUse" cx="${cx}" cy="${cy}" r="262" gradientTransform="translate(0 ${cy}) scale(1 0.17) translate(0 -${cy})">` +
+    `<stop offset="0.32" ${k.s('hot')} stop-opacity="0"/><stop offset="0.335" ${k.s('hot')}/><stop offset="0.45" ${k.s('disk')}/>` +
+    `<stop offset="0.75" ${k.s('deep')} stop-opacity="0.75"/><stop offset="1" ${k.s('deep')} stop-opacity="0"/></radialGradient>` +
+    `<linearGradient ${k.id('near')} x1="0" y1="0" x2="1" y2="0"><stop offset="0" ${k.s('blue')} stop-opacity="0.45"/><stop offset="0.5" ${k.s('hot')} stop-opacity="0.12"/><stop offset="1" ${k.s('deep')} stop-opacity="0"/></linearGradient>` +
+    `<linearGradient ${k.id('arc')} x1="0" y1="0" x2="1" y2="0"><stop offset="0" ${k.s('hot')} stop-opacity="0.9"/><stop offset="0.35" ${k.s('disk')}/><stop offset="1" ${k.s('deep')} stop-opacity="0.6"/></linearGradient>` +
+    `<clipPath ${k.id('front')}><rect x="900" y="${cy}" width="800" height="300"/></clipPath>`
+  const rules =
+    ownMiddle(k, 'twinkle', 'drift') +
+    k.fade('tw', 1, 0.45) + k.play('twinkle', 'tw', 14, 'ease-in-out infinite alternate') +
+    k.move('dr', 'translate(0px,0px)', 'translate(-26px,14px)') + k.play('drift', 'dr', 70, 'ease-in-out infinite alternate') +
+    k.fade('pulse', 0.75, 1) + k.play('inner', 'pulse', 12, 'ease-in-out infinite alternate')
+  const flat = disk(262, 45)
+  const body =
+    s.body +
+    `<g ${k.c('drift')}><ellipse cx="380" cy="300" rx="520" ry="330" fill="${k.url('neb-a')}"/><ellipse cx="760" cy="760" rx="560" ry="300" fill="${k.url('neb-b')}"/>` +
+    `<ellipse cx="1460" cy="820" rx="380" ry="240" fill="${k.url('neb-a')}" opacity="0.7"/></g>` +
+    `<g ${k.f('star')} opacity="0.7">${dim}</g><g ${k.c('twinkle')}>${bright}</g>` +
+    `<ellipse cx="${cx}" cy="${cy}" rx="420" ry="300" fill="${k.url('aura')}"/>` +
+    `<g transform="rotate(-7.4 ${cx} ${cy})">` +
+    // The far side of the disk, bent up over the shadow and, thinner, under it; then the disk's flat image.
+    `<path d="M${cx - 178},${cy - 4}C${cx - 170},${cy - 150} ${cx + 170},${cy - 150} ${cx + 178},${cy - 4}" fill="none" stroke="${k.url('arc')}" stroke-width="30" stroke-linecap="round" opacity="0.85"/>` +
+    `<path d="M${cx - 96},${cy + 6}C${cx - 92},${cy + 118} ${cx + 92},${cy + 118} ${cx + 96},${cy + 6}" fill="none" stroke="${k.url('arc')}" stroke-width="7" stroke-linecap="round" opacity="0.7"/>` +
+    `<path d="${flat}" fill="${k.url('disk')}" fill-rule="evenodd"/>` +
+    `<circle ${k.f('hole')} cx="${cx}" cy="${cy}" r="${sh}"/>` +
+    `<circle ${k.k('ring', 'inner')} cx="${cx}" cy="${cy}" r="${sh + 2}" fill="none" stroke-width="2.4"/>` +
+    // The near half of the disk passes in front of the shadow, its approaching side brighter.
+    `<g clip-path="${k.url('front')}"><path d="${flat}" fill="${k.url('disk')}" fill-rule="evenodd"/>` +
+    `<path d="${flat}" fill="${k.url('near')}" fill-rule="evenodd" opacity="0.8"/></g>` +
+    `</g>`
+  return k.svg(rules, defs, body)
+}
+
 // ── Still: grounds the app draws itself, in the theme's colours ─────────────────────────────────────
 
 /** A still card picture for a ground: a neutral stand-in, since a ground follows whatever theme is on. */
@@ -929,6 +995,7 @@ export const BACKGROUNDS: BgEntry[] = [
   live('smoke', 'smoke', 'Smoke', 'Smoke rising and curling like real smoke; your pointer pushes the air, a click blows a puff', silk('live-smoke')),
   live('dots', 'dots', 'Magnetic dots', 'A grid of dots on springs that your pointer pulls like a magnet; a click sends a wave through them', dotGrid('live-dots')),
   live('lilies', 'lilies', 'Spider lilies', 'Spider lilies in the dark, bleeding slowly from white to crimson; your pointer blows through them like wind, a click scatters their petals', lilies('live-lilies')),
+  live('horizon', 'horizon', 'Event horizon', 'A black hole, ray traced: its glowing disk bent up over the shadow, stars pulled into arcs round it; your pointer carries a small lens of its own, a click ripples space', horizon('live-horizon')),
   scene('aurora', 'Northern lights', 'nature', 'Slow northern lights over a starry sky', aurora()),
   scene('tide', 'Tide', 'nature', 'Slow wave lines rolling across calm water', tide()),
   scene('rain', 'Soft rain', 'nature', 'Thin lines of rain falling softly', rain()),
