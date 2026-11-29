@@ -10,15 +10,18 @@
   smoothed strokes would let the ground show through as lines between rows). The colours are picked by k-means in
   OKLab: as many as fit, each cell its nearest (a cell taking its neighbour's colour to lengthen runs shows as streaks).
 
-  Under the photo sits a thin strip of packed detail, 11% of the window's height: what the cells miss, at 640 x 360.
-  It is the brightness the cells lack, in 8 x 8 blocks of cosines (as JPEG keeps a photo); each block is put in one
-  of 16 classes, and each class gives every cosine a fixed number of bits, so the GPU can find any of them without
-  reading the ones before it. The bytes are drawn as colours: each row of the strip is a grey ramp run through a
-  lookup table (feComponentTransfer), 85 cells of three bytes to a segment, the last byte a check on the rest. The
-  table's values are written without spaces (".053.502"), which Chromium reads as a list: four characters a byte.
+  Under the photo sits a thin strip of packed detail, 12.6% of the window's height: what the cells miss. The
+  brightness at 1024 x 576 (eight texels a cell) and the colour at 256 x 144 (blue and red, each against the
+  brightness), in 8 x 8 blocks of cosines (as JPEG keeps a photo), coded as runs of zeros and levels in Huffman codes
+  made for the photo (at most 12 bits, so the GPU finds one in a single look-up); and the stars of a night sky as
+  points. The bytes are drawn as colours: each row of the strip is a grey ramp run through a lookup table
+  (feComponentTransfer), 85 cells of three bytes to a segment, the last byte a check on the rest. Each byte is the
+  shortest table value that the renderer turns into it (".5" is 127), written without spaces (".053.5"), which
+  Chromium reads as a list: two to four characters a byte. The app takes one drawing of at most 131,072 characters
+  (a new one restarts the shader), so this is all a photo gets: about 21 KB, as much as a JPEG of a 960 x 540 photo.
 
-  In the desktop app hooks/shaders/photo.ts reads both back, smooths the cells into a photo, adds the detail (its block
-  seams smoothed) and a fine grain.
+  In the desktop app hooks/shaders/photo.ts reads it all back, smooths the cells into a photo and adds the detail
+  (its block seams smoothed).
   Everywhere else (phones, previews) the photo shows alone, softly blurred, without the strip.
   Runs entirely in this page: nothing is uploaded.
 -->
@@ -68,22 +71,29 @@
 <script>
 // Must match hooks/shaders/photo.ts.
 const W = 128, H = 72 // the photo's cells, 16:9
-const DW = 640, DH = 360, BW = DW / 8, BH = DH / 8 // the detail, in 8 x 8 blocks
+// The detail: the brightness the cells miss at eight times their grid (each 8 x 8 block of it lies on one cell), and
+// the colour they miss at twice it, as two planes (blue and red, each against the brightness).
+const F = 8, DW = W * F, DH = H * F, BW = DW / 8, BH = DH / 8
+const FC = 2, CW = W * FC, CH = H * FC, CBW = CW / 8, CBH = CH / 8
+// The grid the stars are placed on (in quarter texels of it).
+const SW = 640, SH = 360
 const ROW = 0.0045 // each row of the data strip's share of the window's height; the strip runs along its bottom
 // Three segments a row, each 85 cells of three bytes, its last byte a check on the rest. 85 cells give each cell three
 // levels of its 256-level ramp, its centre on the middle one: the renderer's dithering moves a level by one at most.
-const ROWS = 24, COLS = 3, SEGS = COLS * ROWS, CELLS = 85, PAYLOAD = CELLS * 3 - 1, STRIP = ROWS * ROW
-const K = 16 // classes of block; each class gives each cosine one of these widths, in bits
-const WIDTHS = [0, 2, 3, 4, 5, 6, 7, 8]
-// Stars: bright points the shader draws sharp, instead of the blocks smearing them. The head holds their count (8 bits,
-// after q); each takes 40 bits at the end of the bytes, the first star last: x and y in quarter texels of the detail
-// (12 and 11 bits), its colour (r, g and b, 5 bits each, eight levels a step) and its spread (2 bits).
+const ROWS = 28, COLS = 3, SEGS = COLS * ROWS, CELLS = 85, PAYLOAD = CELLS * 3 - 1, STRIP = ROWS * ROW
+// Stars: bright points the shader draws sharp, instead of the blocks smearing them. Each takes 40 bits at the end of
+// the bytes, the first star last: x and y in quarter texels of the stars' grid (12 and 11 bits), its colour (r, g and
+// b, 5 bits each, eight levels a step) and its spread (2 bits).
 const STAR_BITS = 40, MAX_STARS = 255, END = SEGS * PAYLOAD * 8
-// The layout's mark, after q and the star count: a shader that finds another (a drawing made by an older converter)
-// adds no detail rather than reading the wrong bits. Raise it whenever the layout changes.
-const FORMAT = 0xa5
-// Bit offsets: q, the star count, the mark, the classes' widths, each block's class, the cosines.
-const TAB = 32, MAP = TAB + K * 64 * 3, DATA = MAP + BW * BH * 4
+// The layout's mark: a shader that finds another (a drawing made by an older converter) adds no detail rather than
+// reading the wrong bits. Raise it whenever the layout changes.
+const FORMAT = 0xa6
+// Rows of blocks in the order they are packed: the brightness's (BH of BW blocks), the blue's, the red's (CBH of CBW).
+const LINES = BH + 2 * CBH
+// The head, in bits: the brightness's step and the colour's (16 bits each, in 256ths of a level), the star count (8),
+// the mark (8), where each row of blocks starts (18 bits each), then the two code tables (brightness, colour): how many
+// codes of each length 1 to 12 (8 bits each), then their symbols in code order (8 bits each).
+const START_BITS = 18, STARTS = 48, TABLES = STARTS + LINES * START_BITS, MAXLEN = 12
 // Fits the look's svg limit (131,072) with room for the name.
 const BUDGET = 126000
 // The drawing's softening, in cells; the shader undoes it as it reads the cells.
@@ -119,7 +129,7 @@ function toRgb(L, a, b) {
   return linear(k).map(v => Math.round(gam(Math.max(0, Math.min(1, v)))))
 }
 
-// The photo cropped to 16:10 from its middle, then averaged down to w x h (RGB, 0..255): drawn at f times the
+// The photo cropped to 16:9 from its middle, then averaged down to w x h (RGB, 0..255): drawn at f times the
 // size, then each f x f block averaged, so every cell is the true mean of what it covers.
 function shrink(img, w, h, f) {
   const ar = W / H
@@ -280,133 +290,188 @@ async function readCells(svg) {
   return cells
 }
 
-// ---- The detail: an 8 x 8 cosine transform of the brightness the cells miss, block by block.
+// ---- The detail: 8 x 8 cosine transforms of what the cells miss, block by block.
 const C8 = new Float64Array(64)
 for (let u = 0; u < 8; u++) for (let x = 0; x < 8; x++) C8[u * 8 + x] = (u ? Math.sqrt(2 / 8) : Math.sqrt(1 / 8)) * Math.cos((2 * x + 1) * u * Math.PI / 16)
-/** Block b's cosine (u across, v down) at b * 64 + v * 8 + u; blocks across, then down. */
-function fdct(R) {
-  const out = new Float32Array(DW * DH), t = new Float64Array(64)
-  for (let by = 0; by < BH; by++) for (let bx = 0; bx < BW; bx++) {
-    for (let y = 0; y < 8; y++) for (let u = 0; u < 8; u++) { let s = 0; for (let x = 0; x < 8; x++) s += C8[u * 8 + x] * R[(by * 8 + y) * DW + bx * 8 + x]; t[y * 8 + u] = s }
-    const b = (by * BW + bx) * 64
+// The order a block's cosines are sent in, low to high (as JPEG): the k-th is ZZ[k] = v * 8 + u.
+const ZZ = []
+for (let s = 0; s < 15; s++) for (let i = 0; i <= s; i++) { const v = s % 2 ? i : s - i, u = s - v; if (u < 8 && v < 8) ZZ.push(v * 8 + u) }
+/** A plane w x h's cosines: block b's (u across, v down) at b * 64 + v * 8 + u; blocks across, then down. */
+function fdct(R, w, h) {
+  const out = new Float32Array(w * h), t = new Float64Array(64)
+  for (let by = 0; by < h / 8; by++) for (let bx = 0; bx < w / 8; bx++) {
+    for (let y = 0; y < 8; y++) for (let u = 0; u < 8; u++) { let s = 0; for (let x = 0; x < 8; x++) s += C8[u * 8 + x] * R[(by * 8 + y) * w + bx * 8 + x]; t[y * 8 + u] = s }
+    const b = (by * w / 8 + bx) * 64
     for (let v = 0; v < 8; v++) for (let u = 0; u < 8; u++) { let s = 0; for (let y = 0; y < 8; y++) s += C8[v * 8 + y] * t[y * 8 + u]; out[b + v * 8 + u] = s }
   }
   return out
 }
-function idct(coef) {
-  const out = new Float32Array(DW * DH), t = new Float64Array(64)
-  for (let by = 0; by < BH; by++) for (let bx = 0; bx < BW; bx++) {
-    const b = (by * BW + bx) * 64
+function idct(coef, w, h) {
+  const out = new Float32Array(w * h), t = new Float64Array(64)
+  for (let by = 0; by < h / 8; by++) for (let bx = 0; bx < w / 8; bx++) {
+    const b = (by * w / 8 + bx) * 64
     for (let y = 0; y < 8; y++) for (let u = 0; u < 8; u++) { let s = 0; for (let v = 0; v < 8; v++) s += C8[v * 8 + y] * coef[b + v * 8 + u]; t[y * 8 + u] = s }
-    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { let s = 0; for (let u = 0; u < 8; u++) s += C8[u * 8 + x] * t[y * 8 + u]; out[(by * 8 + y) * DW + bx * 8 + x] = s }
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { let s = 0; for (let u = 0; u < 8; u++) s += C8[u * 8 + x] * t[y * 8 + u]; out[(by * 8 + y) * w + bx * 8 + x] = s }
   }
   return out
 }
 /**
- * The detail's block seams smoothed, as the shader does: across each seam, the two texels either side move toward
- * each other where the step is small enough to be the codec's (under three steps q), and a real edge stays.
+ * A plane's block seams smoothed, as the shader does: across each seam, the two texels either side move toward each
+ * other where the step is small enough to be the codec's (under three steps q), and a real edge stays.
  */
-function deblock(d, q) {
+function deblock(d, w, h, q) {
   const K = { 7: 0.375, 0: -0.375, 6: 0.125, 1: -0.125 }
   const along = (src, across) => {
-    const out = new Float32Array(DW * DH)
-    const at = (x, y) => src[Math.min(DH - 1, Math.max(0, y)) * DW + Math.min(DW - 1, Math.max(0, x))]
+    const out = new Float32Array(w * h)
+    const at = (x, y) => src[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))]
     const [dx, dy] = across ? [1, 0] : [0, 1]
-    for (let y = 0; y < DH; y++) for (let x = 0; x < DW; x++) {
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const k = (across ? x : y) % 8, toP0 = k < 4 ? -1 - k : 7 - k
       const D = at(x + dx * (toP0 + 1), y + dy * (toP0 + 1)) - at(x + dx * toP0, y + dy * toP0)
-      out[y * DW + x] = src[y * DW + x] + D * (K[k] ?? 0) * Math.max(0, 1 - Math.abs(D) / (3 * q))
+      out[y * w + x] = src[y * w + x] + D * (K[k] ?? 0) * Math.max(0, 1 - Math.abs(D) / (3 * q))
     }
     return out
   }
   return along(along(d, true), false)
 }
-/** A cosine kept in `w` bits: a whole number of steps q, from -(2^(w-1) - 1) to 2^(w-1) - 1. */
-const steps = (c, q, w) => { if (!w) return 0; const m = 2 ** (w - 1) - 1; return Math.max(-m, Math.min(m, Math.round(c / q))) }
+
+// ---- The codes: each block's cosines in order, as runs of zeros and the level after them (as JPEG: a symbol
+// run * 16 + size, then `size` bits of level), the rest of a block's zeros one symbol (0). The symbols' codes are
+// Huffman codes made for this photo, at most 12 bits, so the shader finds one in a single look-up.
+/** Whole steps of q, a little toward zero (a level that barely makes it costs more bits than it gives back). */
+const levels = (coef, q) => coef.map(c => { const a = Math.min(1023, Math.floor(Math.abs(c) / q + 0.4)); return c < 0 ? -a : a })
+/** A block's symbols and level bits: [symbol, bits, width] each. */
+function blockCodes(lv, b) {
+  const out = []
+  let last = -1
+  for (let k = 0; k < 64; k++) if (lv[b * 64 + ZZ[k]]) last = k
+  let run = 0
+  for (let k = 0; k <= last; k++) {
+    const v = lv[b * 64 + ZZ[k]]
+    if (!v) { run++; continue }
+    while (run > 15) { out.push([0xf0, 0, 0]); run -= 16 }
+    const s = 32 - Math.clz32(Math.abs(v))
+    out.push([run * 16 + s, v > 0 ? v : v + (1 << s) - 1, s])
+    run = 0
+  }
+  if (last < 63) out.push([0, 0, 0])
+  return out
+}
+/** Code lengths for symbol counts, none over MAXLEN (package-merge). */
+function codeLengths(counts) {
+  const used = counts.map((c, s) => [c, s]).filter(([c]) => c > 0).sort((a, b) => a[0] - b[0])
+  const len = new Array(256).fill(0)
+  if (used.length === 1) { len[used[0][1]] = 1; return len }
+  const leaves = used.map(([c, s]) => ({ w: c, s: [s] }))
+  let row = leaves
+  for (let i = 1; i < MAXLEN; i++) {
+    const packs = []
+    for (let j = 0; j + 1 < row.length; j += 2) packs.push({ w: row[j].w + row[j + 1].w, s: row[j].s.concat(row[j + 1].s) })
+    row = [...leaves, ...packs].sort((a, b) => a.w - b.w)
+  }
+  for (const item of row.slice(0, 2 * used.length - 2)) for (const s of item.s) len[s]++
+  return len
+}
+/** A table: the symbols in code order, how many codes of each length, and each symbol's [code, length]. */
+function table(len) {
+  const order = len.map((l, s) => [l, s]).filter(([l]) => l).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, s]) => s)
+  const counts = new Array(MAXLEN + 1).fill(0), code = []
+  for (const s of order) counts[len[s]]++
+  let c = 0, i = 0
+  for (let l = 1; l <= MAXLEN; l++) { for (let n = 0; n < counts[l]; n++) code[order[i++]] = [c++, l]; c <<= 1 }
+  return { order, counts, code }
+}
+/** The three planes' blocks, line by line in packing order: [levels, block index] for each block. */
+function linesOf(ly, lb, lr) {
+  const out = []
+  for (let y = 0; y < BH; y++) out.push(Array.from({ length: BW }, (_, x) => [ly, y * BW + x]))
+  for (const lv of [lb, lr]) for (let y = 0; y < CBH; y++) out.push(Array.from({ length: CBW }, (_, x) => [lv, y * CBW + x]))
+  return out
+}
+/** The codes for the levels: each line's blocks' symbols, the two tables, and the bits it all takes. */
+function codeAll(ly, lb, lr) {
+  const lines = linesOf(ly, lb, lr).map(blocks => blocks.map(([lv, b]) => blockCodes(lv, b)))
+  const counts = [new Array(256).fill(0), new Array(256).fill(0)]
+  lines.forEach((blocks, l) => { for (const codes of blocks) for (const [s] of codes) counts[+(l >= BH)][s]++ })
+  const tables = counts.map(c => table(codeLengths(c)))
+  let bits = TABLES
+  for (const t of tables) bits += MAXLEN * 8 + t.order.length * 8
+  lines.forEach((blocks, l) => { for (const codes of blocks) for (const [s, , w] of codes) bits += tables[+(l >= BH)].code[s][1] + w })
+  return { lines, tables, bits }
+}
 /**
- * Sorts the blocks into K classes and gives each class its widths, for step q: the cost of a block is its error plus
- * `lam` for each bit. Class 0 keeps nothing, for blocks the cells already get right.
+ * The brightness and the colour coded to fit `bits`: the colour first, at its share, its step the finest that fits;
+ * then the brightness, the finest step that fits the rest.
  */
-function classify(coef, q, lam) {
-  const nb = coef.length / 64, NO = WIDTHS.length, d = new Float32Array(nb * 64 * NO)
-  for (let i = 0; i < nb * 64; i++) for (let o = 0; o < NO; o++) { const e = coef[i] - steps(coef[i], q, WIDTHS[o]) * q; d[i * NO + o] = e * e }
-  const energy = new Float64Array(nb)
-  for (let b = 0; b < nb; b++) for (let k = 0; k < 64; k++) energy[b] += coef[b * 64 + k] ** 2
-  const cls = new Int32Array(nb)
-  ;[...energy.keys()].sort((a, b) => energy[a] - energy[b]).forEach((b, r) => { cls[b] = Math.floor(r * K / nb) })
-  const tables = Array.from({ length: K }, () => new Int32Array(64)), bitsOf = new Float64Array(K)
-  for (let it = 0; it < 14; it++) {
-    const count = new Int32Array(K), acc = new Float64Array(K * 64 * NO)
-    for (let b = 0; b < nb; b++) { count[cls[b]]++; for (let i = 0; i < 64 * NO; i++) acc[cls[b] * 64 * NO + i] += d[b * 64 * NO + i] }
-    for (let c = 1; c < K; c++) {
-      if (!count[c]) continue
-      for (let k = 0; k < 64; k++) {
-        let bo = 0, bj = Infinity
-        for (let o = 0; o < NO; o++) { const j = acc[(c * 64 + k) * NO + o] + lam * WIDTHS[o] * count[c]; if (j < bj) { bj = j; bo = o } }
-        tables[c][k] = bo
-      }
-    }
-    for (let c = 0; c < K; c++) { let s = 0; for (let k = 0; k < 64; k++) s += WIDTHS[tables[c][k]]; bitsOf[c] = s }
-    for (let b = 0; b < nb; b++) {
-      let bc = 0, bj = Infinity
-      for (let c = 0; c < K; c++) { let j = lam * bitsOf[c]; for (let k = 0; k < 64; k++) j += d[(b * 64 + k) * NO + tables[c][k]]; if (j < bj) { bj = j; bc = c } }
-      cls[b] = bc
-    }
-  }
-  let bits = DATA
-  const rec = new Float32Array(nb * 64)
-  for (let b = 0; b < nb; b++) { bits += bitsOf[cls[b]]; for (let k = 0; k < 64; k++) rec[b * 64 + k] = steps(coef[b * 64 + k], q, WIDTHS[tables[cls[b]][k]]) * q }
-  return { bits, rec, tables, cls, q }
+function fitCodes(cy, cb, cr, bits, share = 0.11) {
+  const search = fits => { let lo = Math.log(0.25), hi = Math.log(250), best = null; for (let s = 0; s < 16; s++) { const q = Math.round(Math.exp((lo + hi) / 2) * 256) / 256, r = fits(q); if (r) { best = r; hi = Math.log(q) } else lo = Math.log(q) } return best }
+  const none = new Int16Array(DW * DH)
+  const colour = search(qc => { const lb = levels(cb, qc), lr = levels(cr, qc), r = codeAll(none, lb, lr); return r.bits - codeAll(none, new Int16Array(CW * CH), new Int16Array(CW * CH)).bits <= bits * share && { qc, lb, lr } })
+  const all = search(qy => { const ly = levels(cy, qy), r = codeAll(ly, colour.lb, colour.lr); return r.bits <= bits && { ...r, qy, ly } })
+  if (!all) throw new Error('The detail did not fit.')
+  return { ...all, qc: colour.qc, lb: colour.lb, lr: colour.lr }
 }
-/** The finest step whose blocks fit `bits`. */
-function fitDetail(coef, bits) {
-  let lo = Math.log(0.5), hi = Math.log(120), best = null
-  for (let s = 0; s < 13; s++) {
-    const q = Math.round(Math.exp((lo + hi) / 2) * 256) / 256, r = classify(coef, q, 0.15 * q * q)
-    if (r.bits <= bits) { best = r; hi = Math.log(q) } else lo = Math.log(q)
-  }
-  return best
-}
-/** The detail as bytes, most significant bit first: q, the widths, each block's class, the cosines. */
+/** Everything as bytes, most significant bit first: the head, the tables, the codes line by line, the stars at the end. */
 function pack(code, stars) {
   const out = new Uint8Array(SEGS * PAYLOAD)
   let pos = 0
   const put = (v, n) => { for (let i = n - 1; i >= 0; i--) { if ((v >> i) & 1) out[pos >> 3] |= 128 >> (pos & 7); pos++ } }
-  put(Math.round(code.q * 256), 16)
+  put(Math.round(code.qy * 256), 16)
+  put(Math.round(code.qc * 256), 16)
   put(stars.length, 8)
   put(FORMAT, 8)
-  for (let c = 0; c < K; c++) for (let k = 0; k < 64; k++) put(code.tables[c][k], 3)
-  for (let b = 0; b < BW * BH; b++) put(code.cls[b], 4)
-  for (let b = 0; b < BW * BH; b++) for (let k = 0; k < 64; k++) {
-    const w = WIDTHS[code.tables[code.cls[b]][k]]
-    if (w) put(Math.round(code.rec[b * 64 + k] / code.q) + 2 ** (w - 1) - 1, w)
-  }
+  pos = TABLES
+  for (const t of code.tables) { for (let l = 1; l <= MAXLEN; l++) put(t.counts[l], 8); for (const s of t.order) put(s, 8) }
+  const starts = []
+  code.lines.forEach((blocks, l) => {
+    starts.push(pos)
+    const t = code.tables[+(l >= BH)]
+    for (const codes of blocks) for (const [s, v, w] of codes) { const [c, n] = t.code[s]; put(c, n); if (w) put(v, w) }
+  })
   if (pos > END - stars.length * STAR_BITS) throw new Error('The detail did not fit.')
+  const end = pos
+  pos = STARTS
+  for (const s of starts) put(s, START_BITS)
   stars.forEach((st, i) => { pos = END - (i + 1) * STAR_BITS; put(st.x, 12); put(st.y, 11); put(st.r, 5); put(st.g, 5); put(st.b, 5); put(st.s, 2) })
-  return out
+  return { bytes: out, used: end }
 }
 // Each segment's last byte: its bytes weighed by place, so a misread byte or two shows.
 const check = (bytes, s) => { let c = 0; for (let n = 0; n < PAYLOAD; n++) c = (c + (n + 1) * bytes[s * PAYLOAD + n]) % 251; return c }
-// A byte as a table value, half a level up: the renderer rounds table values down.
-const val = b => (b === 255 ? '1' : ((b + 0.5) / 255).toFixed(3).slice(1))
-// Table values run together (".053.502" is two), save a 1 (byte 255), which needs a space each side.
-const list = vs => vs.reduce((s, v, i) => s + (i && (v === '1' || vs[i - 1] === '1') ? ' ' : '') + v, '')
+/**
+ * Each byte as the shortest table value that the renderer turns into it. It rounds a value v down to the level
+ * floor(v * 255); a value that lands at least a fifth of a level from either edge is taken, so the GPU's own rounding
+ * cannot tip it. ".5" is 127, ".01" is 2; a 0 and a 1 are written whole, with a space either side.
+ */
+const VALUE = (() => {
+  const out = new Array(256)
+  out[0] = '0'; out[255] = '1'
+  for (const digits of [1, 2, 3]) for (let n = 1; n < 10 ** digits; n++) {
+    const s = '.' + String(n).padStart(digits, '0')
+    if (s.endsWith('0')) continue
+    const x = n / 10 ** digits * 255, b = Math.floor(x), f = x - b
+    if (f >= 0.2 && f <= 0.8 && b > 0 && b < 255 && !out[b]) out[b] = s
+  }
+  return out
+})()
+// Values run together (".053.5" is two); a whole 0 or 1 needs a space each side.
+const list = vs => vs.reduce((s, v, i) => s + (i && (v[0] !== '.' || vs[i - 1][0] !== '.') ? ' ' : '') + v, '')
 /** The strip: row by row, three segments of 85 cells, each cell three bytes in R, G and B. */
 function strip(bytes) {
-  let body = ''
+  const cols = ['', '', '']
+  let filters = ''
   for (let s = 0; s < SEGS; s++) {
     const seg = [...bytes.subarray(s * PAYLOAD, (s + 1) * PAYLOAD), check(bytes, s)], col = s % COLS
-    const t = [0, 1, 2].map(c => list(Array.from({ length: CELLS }, (_, i) => val(seg[i * 3 + c]))))
-    body += `<filter id="d${s}" x="0" y="0" width="1" height="1"><feComponentTransfer>` +
-      ['R', 'G', 'B'].map((ch, c) => `<feFunc${ch} type="discrete" tableValues="${t[c]}"/>`).join('') +
-      `</feComponentTransfer></filter><rect${col ? ` x="${col * CELLS}"` : ''} y="${(s - col) / COLS}" width="${CELLS}" height="1" fill="url(#r${col})" filter="url(#d${s})"/>`
+    const t = [0, 1, 2].map(c => list(Array.from({ length: CELLS }, (_, i) => VALUE[seg[i * 3 + c]])))
+    filters += `<filter id="d${s}"><feComponentTransfer>` + ['R', 'G', 'B'].map((ch, c) => `<feFunc${ch} type="discrete" tableValues="${t[c]}"/>`).join('') + '</feComponentTransfer></filter>'
+    cols[col] += `<path d="M${col * CELLS} ${(s - col) / COLS}h${CELLS}v1h-${CELLS}z" filter="url(#d${s})"/>`
   }
   // Cell i's centre at level 3i + 1 of the ramp: the ramp starts a sixth of a cell in.
   const ramp = col => `<linearGradient id="r${col}" gradientUnits="userSpaceOnUse" x1="${col * CELLS + 1 / 6}" x2="${(col + 1) * CELLS + 1 / 6}"><stop offset="0"/><stop offset="1" stop-color="#fff"/></linearGradient>`
-  return [0, 1, 2].map(ramp).join('') + `<g shape-rendering="crispEdges" color-interpolation-filters="sRGB">${body}</g>`
+  // The filters inside the group: a filter takes color-interpolation-filters from where it is written.
+  return [0, 1, 2].map(ramp).join('') + `<g shape-rendering="crispEdges" color-interpolation-filters="sRGB">${filters}${cols.map((c, i) => `<g fill="url(#r${i})">${c}</g>`).join('')}</g>`
 }
 
-// ---- Reading it back, as hooks/shaders/photo.ts does (a check that the drawing carries what was packed).
+// ---- Reading it back, step for step as hooks/shaders/photo.ts does (a check that the drawing carries what was packed).
 /** The strip's bytes from a picture of the drawing w x h, each cell's centre read the way a GPU samples. */
 function readStrip(px, w, h) {
   const bytes = new Uint8Array(SEGS * CELLS * 3), good = []
@@ -423,32 +488,88 @@ function readStrip(px, w, h) {
   }
   return { bytes: bytes.subarray(0, SEGS * PAYLOAD), good }
 }
-/** The cosines from the bytes, worked out the way the shader does; segments that failed their check give none. */
-function unpack(bytes, good) {
-  const nb = BW * BH, rec = new Float32Array(nb * 64)
-  const byte = p => bytes[Math.min(p, bytes.length - 1)]
-  const ok = pos => good[Math.floor(Math.floor(pos / 8) / PAYLOAD)] && good[Math.min(SEGS - 1, Math.floor((Math.floor(pos / 8) + 1) / PAYLOAD))]
-  const bits = (pos, w) => { const p = Math.floor(pos / 8), v = byte(p) * 256 + byte(p + 1); return Math.floor(v / 2 ** (16 - (pos - p * 8) - w)) % 2 ** w }
-  for (let s = 0; s * PAYLOAD * 8 < DATA; s++) if (!good[s]) return rec
-  if (bits(24, 8) !== FORMAT) return rec
-  const q = bits(0, 16) / 256
-  const width = (c, k) => { const i = bits(TAB + (c * 64 + k) * 3, 3); return i ? i + 1 : 0 }
-  const off = new Float64Array(K * 64), blockBits = new Float64Array(K)
-  for (let c = 0; c < K; c++) { let s = 0; for (let k = 0; k < 64; k++) { off[c * 64 + k] = s; s += width(c, k) } blockBits[c] = s }
-  const cls = (bx, by) => bits(MAP + (by * BW + bx) * 4, 4)
-  const rowBits = []
-  for (let y = 0; y < BH; y++) { let s = 0; for (let x = 0; x < BW; x++) s += blockBits[cls(x, y)]; rowBits.push(s) }
-  for (let by = 0; by < BH; by++) for (let bx = 0; bx < BW; bx++) {
-    let at = DATA
-    for (let j = 0; j < by; j++) at += rowBits[j]
-    for (let i = 0; i < bx; i++) at += blockBits[cls(i, by)]
-    const c = cls(bx, by)
-    for (let k = 0; k < 64; k++) {
-      const w = width(c, k), pos = at + off[c * 64 + k]
-      if (w && ok(pos)) rec[(by * BW + bx) * 64 + k] = (bits(pos, w) - (2 ** (w - 1) - 1)) * q
+/**
+ * The bytes read as the shader reads them: `bits(pos, w)`, the head, the code tables' look-up (12 bits in, a symbol
+ * and its length out), each bit's code as if one started there (`step`, then `jump[i]`: 2^i codes on), each block's
+ * start, and every cosine found by jumping from its block's start. Returns the three planes' cosines (in levels
+ * times their step, 0..255 a step) and the stars, or nothing where the head did not read back.
+ */
+function decode(bytes, good) {
+  const n = bytes.length
+  const byte = i => bytes[Math.min(i, n - 1)]
+  const okAt = i => good[Math.min(SEGS - 1, Math.floor(Math.min(i, n - 1) / PAYLOAD))]
+  // a 32-bit window from byte i, as the shader's `words` pass keeps it
+  const word = i => ((byte(i) * 256 + byte(i + 1)) * 65536 + byte(i + 2) * 256 + byte(i + 3)) >>> 0
+  const bits = (pos, w) => { const i = Math.floor(pos / 8); return w ? (((word(i) << (pos - i * 8)) >>> 0) >>> (32 - w)) : 0 }
+  const fine = pos => okAt(Math.floor(pos / 8)) && okAt(Math.floor(pos / 8) + 3)
+  const tablesEnd = () => { let p = TABLES; for (let t = 0; t < 2; t++) { let c = 0; for (let l = 1; l <= MAXLEN; l++) c += bits(p + (l - 1) * 8, 8); p += MAXLEN * 8 + c * 8 } return p }
+  let trusted = bits(40, 8) === FORMAT
+  for (let s = 0; trusted && s * PAYLOAD * 8 < tablesEnd(); s++) trusted = good[s]
+  if (!trusted) return null
+  const qy = bits(0, 16) / 256, qc = bits(16, 16) / 256
+  // the look-up: lut[t][i] = symbol * 16 + length, for the 12 bits i
+  const lut = [0, 1].map(t => {
+    let at = TABLES
+    if (t) { let c = 0; for (let l = 1; l <= MAXLEN; l++) c += bits(TABLES + (l - 1) * 8, 8); at += MAXLEN * 8 + c * 8 }
+    const out = new Int32Array(1 << MAXLEN)
+    for (let i = 0; i < 1 << MAXLEN; i++) {
+      let first = 0, seen = 0
+      for (let l = 1; l <= MAXLEN; l++) {
+        const count = bits(at + (l - 1) * 8, 8), c = i >> (MAXLEN - l)
+        if (c - first < count) { out[i] = bits(at + MAXLEN * 8 + (seen + c - first) * 8, 8) * 16 + l; break }
+        seen += count; first = (first + count) * 2
+      }
     }
+    return out
+  })
+  const start = l => bits(STARTS + l * START_BITS, START_BITS)
+  const colourFrom = start(BH)
+  // step: for each bit, the code starting there: where the next starts, how many cosines it covers, its run and level
+  const NBITS = n * 8, next = [new Float64Array(NBITS)], cover = [new Float64Array(NBITS)], run = new Int32Array(NBITS), level = new Int32Array(NBITS)
+  for (let p = 0; p < NBITS; p++) {
+    const e = lut[+(p >= colourFrom)][bits(p, MAXLEN)], len = e & 15, sym = e >> 4, r = sym >> 4, s = sym & 15
+    const v = bits(p + len, s)
+    next[0][p] = Math.min(NBITS - 1, p + len + s)
+    cover[0][p] = len === 0 || sym === 0 ? 64 : r + 1
+    run[p] = r
+    level[p] = s ? (v >= 1 << (s - 1) ? v : v - (1 << s) + 1) : 0
   }
-  return rec
+  for (let i = 1; i < 5; i++) {
+    next.push(new Float64Array(NBITS)); cover.push(new Float64Array(NBITS))
+    for (let p = 0; p < NBITS; p++) { const m = next[i - 1][p]; next[i][p] = next[i - 1][m]; cover[i][p] = cover[i - 1][p] + cover[i - 1][m] }
+  }
+  // from a block's start, past every code that ends at or before cosine k: where the code holding k starts, and the cosines before it
+  const lift = (p, k) => {
+    let s = 0
+    for (const i of [4, 4, 4, 3, 2, 1, 0]) if (s + cover[i][p] <= k) { s += cover[i][p]; p = next[i][p] }
+    return [p, s]
+  }
+  // each block's start, line by line: the blocks before it walked over
+  const starts = []
+  for (let l = 0; l < LINES; l++) {
+    let p = start(l)
+    const row = []
+    for (let b = 0; b < (l < BH ? BW : CBW); b++) { row.push(p); p = next[0][lift(p, 63)[0]] }
+    starts.push(row)
+  }
+  const plane = (w, h, line0, q) => {
+    const out = new Float32Array(w * h)
+    for (let by = 0; by < h / 8; by++) for (let bx = 0; bx < w / 8; bx++) for (let k = 0; k < 64; k++) {
+      const [p, s] = lift(starts[line0 + by][bx], k)
+      if (s + run[p] === k && cover[0][p] < 64 && fine(p)) out[(by * w / 8 + bx) * 64 + ZZ[k]] = level[p] * q
+    }
+    return out
+  }
+  return { qy, qc, y: plane(DW, DH, 0, qy), b: plane(CW, CH, BH, qc), r: plane(CW, CH, BH + CBH, qc), stars: starsOf(bits, fine) }
+}
+/** The stars, as the shader reads them; one whose bits did not read back is left out. */
+function starsOf(bits, fine) {
+  const out = []
+  for (let i = 0; i < bits(32, 8); i++) {
+    const p = END - (i + 1) * STAR_BITS
+    if (fine(p) && fine(p + STAR_BITS - 1)) out.push({ x: bits(p, 12), y: bits(p + 12, 11), r: bits(p + 23, 5), g: bits(p + 28, 5), b: bits(p + 33, 5), s: bits(p + 38, 2) })
+  }
+  return out
 }
 /**
  * The cells' colours (W x H RGB, 0..255) as the shader shows them: each averaged with the cells around it (5 x 5) of
@@ -469,28 +590,14 @@ function toneCells(cells) {
   }
   return out
 }
-/** The stars from the bytes, as the shader reads them; one whose bits did not read back is left out. */
-function starsOf(bytes, good) {
-  const byte = p => bytes[Math.min(p, bytes.length - 1)]
-  const field = (pos, n) => { let v = 0; for (let i = 0; i < n; i++) v = v * 2 + ((byte((pos + i) >> 3) >> (7 - ((pos + i) & 7))) & 1); return v }
-  const ok = pos => good[Math.floor(Math.floor(pos / 8) / PAYLOAD)]
-  for (let s = 0; s * PAYLOAD * 8 < DATA; s++) if (!good[s]) return []
-  if (field(24, 8) !== FORMAT) return []
-  const out = []
-  for (let i = 0; i < field(16, 8); i++) {
-    const p = END - (i + 1) * STAR_BITS
-    if (ok(p) && ok(p + STAR_BITS - 1)) out.push({ x: field(p, 12), y: field(p + 12, 11), r: field(p + 23, 5), g: field(p + 28, 5), b: field(p + 33, 5), s: field(p + 38, 2) })
-  }
-  return out
-}
-/** A star's spread, in texels of the detail. */
+/** A star's spread, in texels of the stars' grid. */
 const spread = st => 0.2 + 0.15 * st.s
 /**
  * The stars added to an RGB picture w x h of the whole photo (as the shader adds them): each a small round glow,
  * its colour at the centre. Sign -1 takes them out instead.
  */
 function addStars(rgb, w, h, stars, sign = 1) {
-  const k = w / DW
+  const k = w / SW
   for (const st of stars) {
     const cx = (st.x + 0.5) / 4 * k, cy = (st.y + 0.5) / 4 * k, sg = spread(st), r = Math.ceil(3 * sg * k + 1)
     for (let y = Math.max(0, Math.floor(cy) - r); y <= Math.min(h - 1, Math.floor(cy) + r); y++) for (let x = Math.max(0, Math.floor(cx) - r); x <= Math.min(w - 1, Math.floor(cx) + r); x++) {
@@ -502,12 +609,12 @@ function addStars(rgb, w, h, stars, sign = 1) {
 }
 /**
  * The stars: points a few pixels across, much brighter than everything around them, looked for at three pixels a
- * texel. Lines (a disk's streaks, a cloud's edge) stay with the blocks: a star is dim again three pixels out on every
- * side. Brightest first, one to a texel, at most MAX_STARS. Gives them as packed, and the photo at that size with
- * them taken out, for the cells and the blocks.
+ * texel of their grid. Lines (a disk's streaks, a cloud's edge) stay with the blocks: a star is dim again three pixels
+ * out on every side. Brightest first, one to a texel, at most MAX_STARS. Gives them as packed, and the photo at that
+ * size with them taken out, for the cells and the blocks.
  */
 function findStars(img) {
-  const w = DW * 3, h = DH * 3, n = w * h, px = shrink(img, w, h, 1), Y = new Float32Array(n)
+  const w = SW * 3, h = SH * 3, n = w * h, px = shrink(img, w, h, 1), Y = new Float32Array(n)
   for (let i = 0; i < n; i++) Y[i] = luma(px, i)
   // What lies under the stars: the darkest within 3 pixels, then the brightest of that within 3 (an opening).
   const pass = (src, across, pick) => {
@@ -540,7 +647,7 @@ function findStars(img) {
     const [r, g, b] = [0, 1, 2].map(c => level(px[(y * w + x) * 3 + c] - around[c]))
     let s = 0
     for (let k = 1; k < 4; k++) if (Math.abs(0.2 + 0.15 * k - sigma) < Math.abs(0.2 + 0.15 * s - sigma)) s = k
-    found.push({ x: Math.min(DW * 4 - 1, Math.floor((x + 0.5 + cx) / 3 * 4)), y: Math.min(DH * 4 - 1, Math.floor((y + 0.5 + cy) / 3 * 4)), r, g, b, s, t })
+    found.push({ x: Math.min(SW * 4 - 1, Math.floor((x + 0.5 + cx) / 3 * 4)), y: Math.min(SH * 4 - 1, Math.floor((y + 0.5 + cy) / 3 * 4)), r, g, b, s, t })
   }
   found.sort((a, b) => b.t - a.t)
   const taken = new Set(), stars = []
@@ -551,15 +658,31 @@ function findStars(img) {
   addStars(px, w, h, stars, -1)
   return { stars, px, w, h }
 }
+/**
+ * The photo w x h (RGB 0..255) as the desktop app shows it: the cells enlarged, the brightness's detail added, the
+ * colour's correction added (blue and red against the brightness, green keeping it), the stars.
+ */
+function compose(cells, d, w, h, stars) {
+  const out = upsample(cells, W, H, w, h, 3), y = upsample(deblock(idct(d.y, DW, DH), DW, DH, d.qy), DW, DH, w, h, 1)
+  const b = upsample(deblock(idct(d.b, CW, CH), CW, CH, d.qc), CW, CH, w, h, 1), r = upsample(deblock(idct(d.r, CW, CH), CW, CH, d.qc), CW, CH, w, h, 1)
+  for (let i = 0; i < w * h; i++) {
+    out[i * 3] += y[i] + r[i]
+    out[i * 3 + 1] += y[i] - (0.2126 * r[i] + 0.0722 * b[i]) / 0.7152
+    out[i * 3 + 2] += y[i] + b[i]
+  }
+  addStars(out, w, h, stars)
+  return out
+}
 /** The drawing drawn as the app draws it (sized to the window), read back: what came through, as words. */
 async function verify(svg, code, stars) {
   const notes = []
+  const want = { y: code.ly.map(v => v * code.qy), b: code.lb.map(v => v * code.qc), r: code.lr.map(v => v * code.qc) }
   for (const [w, h] of [[1920, 1000], [1100, 690]]) {
     const sized = svg.replace('<svg xmlns="http://www.w3.org/2000/svg">', `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">`)
     const { bytes, good } = readStrip(await raster(sized, w, h), w, h)
-    const rec = unpack(bytes, good)
-    let off = JSON.stringify(starsOf(bytes, good)) === JSON.stringify(stars) ? 0 : 1
-    for (let i = 0; i < rec.length; i++) off = Math.max(off, Math.abs(rec[i] - code.rec[i]))
+    const d = decode(bytes, good)
+    let off = d && JSON.stringify(d.stars) === JSON.stringify(stars) ? 0 : 1
+    if (d) for (const p of ['y', 'b', 'r']) for (let i = 0; i < want[p].length; i++) off = Math.max(off, Math.abs(d[p][i] - want[p][i]))
     notes.push(off < 1e-3 ? `${w} × ${h}: read back exactly` : `${w} × ${h}: ${good.filter(g => !g).length} of ${SEGS} rows misread`)
     await pause()
   }
@@ -574,22 +697,28 @@ async function photoToBackground(img) {
   const id = new ImageData(found.w, found.h)
   for (let i = 0; i < found.w * found.h; i++) { for (let c = 0; c < 3; c++) id.data[i * 4 + c] = Math.round(found.px[i * 3 + c]); id.data[i * 4 + 3] = 255 }
   clean.getContext('2d').putImageData(id, 0, 0)
-  const ref = shrink(img, RW, RH, 2), fine = shrink(clean, DW, DH, 3)
-  // The strip's length is all but fixed by its size (a byte is 4 characters; a 255 is 1 and two spaces): the cells get the rest.
-  const room = BUDGET - assemble('', strip(new Uint8Array(SEGS * PAYLOAD))).length
-  const best = await bestCells(clean, room)
-  status('Working out what the cells miss…'); await pause()
-  const cells = toneCells(await readCells(plain(best.cells)))
-  const near = upsample(cells, W, H, DW, DH, 3), R = new Float32Array(DW * DH)
-  for (let i = 0; i < DW * DH; i++) R[i] = luma(fine, i) - luma(near, i)
-  status('Packing the detail…'); await pause()
-  const code = fitDetail(fdct(R), END - stars.length * STAR_BITS)
-  const svg = assemble(best.cells, strip(pack(code, stars)))
+  const ref = shrink(img, RW, RH, 2)
+  // The strip's length depends a little on its bytes (a byte is two to four characters): the cells get the rest.
+  const random = seeded(1), filler = Uint8Array.from({ length: SEGS * PAYLOAD }, () => Math.floor(random() * 256))
+  let room = BUDGET - assemble('', strip(filler)).length, svg, best, code, cells
+  for (;;) {
+    best = await bestCells(clean, room)
+    status('Working out what the cells miss…'); await pause()
+    cells = toneCells(await readCells(plain(best.cells)))
+    const fine = shrink(clean, DW, DH, 2), near = upsample(cells, W, H, DW, DH, 3), R = new Float32Array(DW * DH)
+    for (let i = 0; i < DW * DH; i++) R[i] = luma(fine, i) - luma(near, i)
+    const fc = shrink(clean, CW, CH, 4), nc = upsample(cells, W, H, CW, CH, 3), B = new Float32Array(CW * CH), Rd = new Float32Array(CW * CH)
+    for (let i = 0; i < CW * CH; i++) { const y1 = luma(fc, i), y0 = luma(nc, i); B[i] = fc[i * 3 + 2] - y1 - (nc[i * 3 + 2] - y0); Rd[i] = fc[i * 3] - y1 - (nc[i * 3] - y0) }
+    status('Packing the detail…'); await pause()
+    code = fitCodes(fdct(R, DW, DH), fdct(B, CW, CH), fdct(Rd, CW, CH), END - stars.length * STAR_BITS)
+    svg = assemble(best.cells, strip(pack(code, stars).bytes))
+    if (svg.length <= BUDGET) break
+    room -= svg.length - BUDGET + 200
+  }
   status('Checking the drawing reads back…'); await pause()
   const notes = await verify(svg, code, stars)
-  const rec = upsample(cells, W, H, RW, RH, 3), detail = upsample(deblock(idct(code.rec), code.q), DW, DH, RW, RH, 1)
-  for (let i = 0; i < RW * RH; i++) for (let c = 0; c < 3; c++) rec[i * 3 + c] += detail[i]
-  addStars(rec, RW, RH, stars)
+  const d = { qy: code.qy, qc: code.qc, y: code.ly.map(v => v * code.qy), b: code.lb.map(v => v * code.qc), r: code.lr.map(v => v * code.qc) }
+  const rec = compose(cells, d, RW, RH, stars)
   return {
     svg, plain: soft(best.cells), ref, rec,
     report: `${best.k} colours, ${stars.length} stars and ${(SEGS * PAYLOAD).toLocaleString()} bytes of detail, ${svg.length.toLocaleString()} characters, ${psnr(ref, rec).toFixed(1)} dB from the photo (${psnr(ref, upsample(cells, W, H, RW, RH, 3)).toFixed(1)} dB without the detail); ${notes.join(', ')}`,
