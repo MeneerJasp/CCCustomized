@@ -11,6 +11,7 @@ import { FAMILIES, FAMILY_NAMES, THEMES } from './library'
 import { applyRef, changeLook, lookFor, readStudio } from './studio-state'
 import { keepMyScene, readMyScenes } from './backgrounds'
 import { BACKGROUNDS } from './scene-library'
+import { MAX_TILE_CHARS, PACK_FILE, parsePack, readWhole, savePack } from './photo-pack'
 import { MAX_SVG } from './scenes'
 import { applyAndSave, applyLook, type ApplyResult, controlledBy } from './theme'
 
@@ -41,7 +42,7 @@ Look fields (all optional except v):
 - seed: "#rrggbb", a whole theme (both modes) made from that one colour. Use preset or seed, not both; colors then fine-tunes on top.
 - colors: { label, roles: {accent,danger,success,warning,pro: "#rrggbb"}, light|dark: { anchors: {surface-0..surface-3, text-primary, text-secondary, text-muted: "#rrggbb"}, git: {added,removed,modified,merged,closed,conflicting,draft} }, only: light|dark, codeTheme: {light,dark}, contrast: "more" }. surface-0 is the page and the darkest surface in both modes; text-primary needs strong contrast or Desktop won't paint the palette.
 - backdrop: exactly one of {color}, {gradient}, {vector}, or {scene, glass: {blur 0–64, opacity 0–1, tint "#rrggbb"} | false}. scene: a library scene (${BACKGROUNDS.filter(b => 'scene' in b.backdrop).map(b => b.id).join(', ')}, as ccc-<id>) or ccc-custom.
-- To make the person a background ("make me an animated background of ..."): scene "ccc-custom", name (a few words), svg: pure vector SVG (max 131072 chars; no images, scripts, links, url() except url(#id), fonts or data), viewBox with preserveAspectRatio="xMidYMid slice", slow CSS animation (10 s or more a cycle, nothing flashing) in its own <style>, a light version via @media (prefers-color-scheme: light), finished-looking when still, subjects off the centre and the bottom. It is kept in their My backgrounds. A photo: the person converts it with tools/photo-to-background.html in the CCCustomized repository; give its path as svgFile in place of svg (this tool reads the file; never read or paste it yourself, it is about 125,000 characters), with a name. Its id="ccc-photo" makes it play as the photo, sharp and live. Videos cannot be shown: redraw what they show as vector shapes.
+- To make the person a background ("make me an animated background of ..."): scene "ccc-custom", name (a few words), svg: pure vector SVG (max 131072 chars; no images, scripts, links, url() except url(#id), fonts or data), viewBox with preserveAspectRatio="xMidYMid slice", slow CSS animation (10 s or more a cycle, nothing flashing) in its own <style>, a light version via @media (prefers-color-scheme: light), finished-looking when still, subjects off the centre and the bottom. It is kept in their My backgrounds. A photo: the person converts it with tools/photo-to-background.html in the CCCustomized repository; pass the .ccc-photo file it saves as svgFile in place of svg, with a name (this tool reads it; never read or paste it yourself). The desktop shows it pixel for pixel; an older converter's .svg works too. Videos cannot be shown: redraw what they show as vector shapes.
 - style: parts Text, Heading (type only), UserMessage, AssistantMessage (type, box, rotate; one rule or a list of up to 4), ToolUse (box, color, fontFamily). Type: color, fontFamily ["sans"|"serif"|"mono"|"code"|"cursive"], fontSize 11–28, fontWeight regular|medium|semibold|bold, italic, letterSpacing −1–4, lineHeight 12–48 (≥ fontSize). Box: backgroundColor, fill, radius 0–64 (or four), borderColor, borderWidth 0–8, shadow {x,y,blur,color}|"none", padding 0–48 (paddingX/Y/Top/Right/Bottom/Left). rotate −3–3.
 - sound: ThemeSound (ambience and cues); overrideColorScheme: light|dark.
 Colours are "#rrggbb", "#rrggbbaa" or a theme colour name (surface-1, text-primary, ...).
@@ -92,18 +93,28 @@ export async function startTools($: EngineInterface): Promise<void> {
 }
 
 /**
- * A drawing given as a file (backdrop.svgFile, an .svg the photo converter made), read in as backdrop.svg, so Claude
- * never has to paste its 125,000 characters. Only .svg files are read, only for Claude's own calls, and what is
- * read is checked like any drawing before it is used.
+ * A drawing given as a file (backdrop.svgFile: a .ccc-photo or an .svg the photo converter made), read in as
+ * backdrop.svg, so Claude never has to paste it. Only those files are read, only for Claude's own calls, and what is
+ * read is checked like any drawing before it is used. A .ccc-photo's full-quality drawings go to the data folder.
  */
 async function readSvgFile($: EngineInterface, look: unknown): Promise<{ look: unknown } | { error: string }> {
   const backdrop = typeof look === 'object' && look !== null ? (look as { backdrop?: unknown }).backdrop : undefined
   if (typeof backdrop !== 'object' || backdrop === null || !('svgFile' in backdrop)) return { look }
   const { svgFile, ...rest } = backdrop as Record<string, unknown>
-  if (typeof svgFile !== 'string' || !/\.svg$/i.test(svgFile)) return { error: 'look.backdrop.svgFile: the path of an .svg file' }
+  if (typeof svgFile !== 'string' || !(/\.svg$/i.test(svgFile) || PACK_FILE.test(svgFile))) {
+    return { error: 'look.backdrop.svgFile: the path of a .ccc-photo or .svg file' }
+  }
   if ('svg' in rest) return { error: 'look.backdrop: svg or svgFile, not both' }
   const stat = await $.fs.stat(svgFile).catch(() => undefined)
   if (stat?.kind !== 'file') return { error: `look.backdrop.svgFile: no file at ${svgFile}` }
+  if (PACK_FILE.test(svgFile)) {
+    if (stat.size > MAX_TILE_CHARS + 2 * MAX_SVG) return { error: `look.backdrop.svgFile: ${svgFile} is larger than a converted photo` }
+    const pack = parsePack(await readWhole($, svgFile, stat.size).catch(() => ''))
+    if ('error' in pack) return { error: `look.backdrop.svgFile: ${pack.error}` }
+    // Without a data folder the photo still shows, as the lighter version.
+    await savePack($, pack.svg, pack).catch(() => false)
+    return { look: { ...(look as object), backdrop: { ...rest, svg: pack.svg } } }
+  }
   // A UTF-8 character is at most 4 bytes; the length check after reading is the real one.
   if (stat.size > MAX_SVG * 4) return { error: `look.backdrop.svgFile: svg text of at most ${MAX_SVG} characters` }
   const svg = await $.fs.read(svgFile).catch(() => undefined)
