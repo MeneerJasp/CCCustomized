@@ -7,13 +7,14 @@ import type { Buffer } from 'claude-code/shader'
 // brightness of the photo at 640 x 400, as 8 x 8 blocks of cosines (as JPEG keeps a photo), drawn as bytes of colour.
 // Here both are read back once, when the window opens or changes size: the cells smoothed into a photo again
 // (Catmull-Rom, the way photo editors enlarge), the cosines found, turned back into detail, its block seams smoothed,
-// and added; a fine grain keeps the enlargement from looking smeared. A row of the strip that did not read back (its
-// check fails, in a very small window) adds no detail; the photo stays, softer.
+// and added, then sharpened as a photo editor would; a fine grain keeps the enlargement from looking smeared. A row of
+// the strip that did not read back (its check fails, in a very small window) adds no detail; the photo stays, softer.
 // Then it is brought to life: it sits a little deeper than the window and shifts with the pointer, the lower part
 // (nearer) more than the top (farther), as if seen through glass; slow cloud shadows drift over it (Medium up); its
-// brightest parts glow and breathe (High up); a soft light follows the pointer; a press sends a ripple through it,
+// brightest parts brighten and breathe (High up); a soft light follows the pointer; a press sends a ripple through it,
 // gone within a second. While Claude works (busy) a breeze sways the lower part and the clouds hurry. Each frame
-// reads the photo once and its glow once. Shader space is y up.
+// reads the photo once (nothing hazes or darkens it: it should look like the photo), so slower graphics cards can
+// still draw it at full resolution. Shader space is y up.
 
 const v = values({ q: [0, 4], busy: [0, 1] })
 
@@ -26,12 +27,12 @@ const DW = 640
 const DH = 400
 const BW = 80
 const BH = 50
-/** The strip: 20 rows of 3 segments, each 85 cells of three bytes, its last byte a check on the rest. */
-const ROWS = 20
+/** The strip: 24 rows of 3 segments, each 85 cells of three bytes, its last byte a check on the rest. */
+const ROWS = 24
 const COLS = 3
-const SEGS = 60
+const SEGS = 72
 /** The strip's share of the window's height, along its bottom (0.45% a row); the photo covers the rest. */
-const STRIP = 0.09
+const STRIP = 0.108
 const CELLS = 85
 const PAYLOAD = 254
 /** Bit offsets in the bytes: the step, each class's widths (16 classes, 3 bits a cosine), each block's class (4 bits), the cosines. */
@@ -285,20 +286,19 @@ const photo: Buffer = buffer({ once: true }, p => {
   return vec4(clamp(vec3(s + e), vec3(0), vec3(1)), 1)
 })
 
-/** The photo's highlights (snow, sunlit cloud; not a merely bright sky), blurred wide: what glows. */
-const glow: Buffer = buffer({ scale: 0.125, once: true }, p => {
-  const at = vec2((p.point - size * 0.5) / cellPoints() + vec2(W, H) * 0.5)
-  let c = vec3(0)
-  for (let i = 0; i < 4; i++) {
-    for (let j = 0; j < 4; j++) {
-      c = vec3(c + cells.sample(vec2(vec2(at + vec2(i - 1.5, j - 1.5)) / vec2(W, H))).rgb * 0.0625)
-    }
-  }
-  const lum = dot(c, vec3(0.2126, 0.7152, 0.0722))
-  return vec4(vec3(c * smoothstep(0.78, 1, lum)), 1)
+/**
+ * The photo sharpened (an unsharp mask a detail texel wide), as an editor sharpens an enlargement: the edges the
+ * detail carries read crisp instead of soft. Once, so it costs nothing a frame.
+ */
+const crisp: Buffer = buffer({ once: true }, p => {
+  const t = vec2(vec2(cellPoints() / (DW / W)) / size)
+  const c = vec3(photo.sample(p.uv).rgb)
+  const near = vec3(photo.sample(vec2(p.uv + vec2(t.x, 0))).rgb + photo.sample(vec2(p.uv - vec2(t.x, 0))).rgb + photo.sample(vec2(p.uv + vec2(0, t.y))).rgb + photo.sample(vec2(p.uv - vec2(0, t.y))).rgb)
+  return vec4(clamp(vec3(c * 1.7 - near * 0.175), vec3(0), vec3(1)), 1)
 })
 
-// xy: where the pointer is, eased, in points; z: how present it is, 0 to 1, eased in and out.
+// xy: where the pointer is, eased, in points; z: how present it is, 0 to 1, eased in and out; w: how far the clouds
+// have drifted, faster while busy, kept small so it stays exact over long sessions (one read a frame for both).
 const aim: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
   let target = vec2(size * 0.5)
   let here = 0
@@ -311,13 +311,18 @@ const aim: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
   const last = aim.at(vec2(0))
   const from = first ? target : vec2(last.xy)
   const was = first ? 0 : last.z
-  return vec4(vec2(mix(from, target, 1 - exp(-dt * 2.5))), mix(was, here, 1 - exp(-dt * 3)), 1)
+  const drift = fract(((first ? 0 : last.w) + dt * (0.006 + 0.012 * v.busy)) / 64) * 64
+  return vec4(vec2(mix(from, target, 1 - exp(-dt * 2.5))), mix(was, here, 1 - exp(-dt * 3)), drift)
 })
 
-// x: how far the clouds have drifted, faster while busy, kept small so it stays exact over long sessions.
-const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
-  const was = first ? 0 : clock.at(vec2(0)).x
-  return vec4(fract((was + dt * (0.006 + 0.012 * v.busy)) / 64) * 64, 0, 0, 1)
+// The latest press: xy where, z how long ago, w 1 if there is one. Its ripple alone is drawn, so the picture works out
+// one ripple a pixel rather than one for every pointer, which slower graphics cards paid for in resolution.
+const press: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
+  let r = vec4(0, 0, 9, 0)
+  for (const q of pointers) {
+    if (q.down > 0.5 && q.age < r.z) r = vec4(vec2(q.at), q.age, 1)
+  }
+  return r
 })
 
 /** A fine, still grain, -0.5 to 0.5, one value a pixel. */
@@ -355,9 +360,9 @@ export default shader({
     detail,
     cells,
     photo,
-    glow,
+    crisp,
     aim,
-    clock,
+    press,
     picture(p => {
       const at = p.point
       const a = aim.at(vec2(0))
@@ -368,33 +373,26 @@ export default shader({
       let push = vec2(off * (-18 * near))
       // A breeze through the lower part while Claude works.
       push = vec2(push + vec2(sin(at.y / 37 + time * 1.7) + 0.5 * sin(at.x / 83 + time * 1.1), 0) * (2.2 * v.busy * smoothstep(0.75, 0.1, u.y)))
-      // A ripple from each press.
-      for (const q of pointers) {
-        if (q.down > 0.5) {
-          const away = vec2(at - q.at)
-          const edge = length(away) - q.age * 380
-          const wave = sin(edge * 0.05) * exp(-(edge * edge) / 2000) * exp(-q.age * 2.5) * (1 - smoothstep(0.8, 1.2, q.age))
-          push = vec2(push + vec2(normalize(vec2(away + 0.001))) * (wave * 12))
-        }
-      }
+      // A ripple from the latest press.
+      const r = press.at(vec2(0))
+      const away = vec2(at - vec2(r.xy))
+      const edge = length(away) - r.z * 380
+      const wave = sin(edge * 0.05) * exp(-(edge * edge) / 2000) * exp(-r.z * 2.5) * (1 - smoothstep(0.8, 1.2, r.z)) * r.w
+      push = vec2(push + vec2(normalize(vec2(away + 0.001))) * (wave * 12))
       const uv = vec2(vec2(u - 0.5) / ZOOM + 0.5 + push / size)
-      let c = vec3(photo.sample(uv).rgb)
+      let c = vec3(crisp.sample(uv).rgb)
       const lum = dot(c, vec3(0.2126, 0.7152, 0.0722))
       // Cloud shadows drifting over the land (Medium up), lightest on what is already bright.
-      const drift = clock.at(vec2(0)).x
+      const drift = a.w
       const cloud = noise(vec2(u * vec2(2.3, 3.1) + vec2(drift * 3, drift))) * 0.65 + noise(vec2(u * vec2(5.1, 6.7) - vec2(drift * 5, 0))) * 0.35
       const shade = smoothstep(0.5, 0.78, cloud) * smoothstep(0.92, 0.35, lum) * 0.14 * step(1.5, v.q)
       c = vec3(c * (1 - shade))
-      // The brightest parts glow and breathe (High up).
-      const g = vec3(glow.sample(uv).rgb)
-      c = vec3(c + g * ((0.12 + 0.05 * sin(time * 0.5)) * step(2.5, v.q)))
+      // The brightest parts brighten and breathe, in place (High up): a glow spread wide would haze the photo.
+      c = vec3(c * (1 + smoothstep(0.78, 1, lum) * (0.06 + 0.04 * sin(time * 0.5)) * step(2.5, v.q)))
       // A soft light where the pointer is.
       const d = vec2(at - vec2(a.xy))
-      const lit = exp(-dot(d, d) / (2 * 170 * 170)) * a.z * 0.12 * step(2.5, v.q)
-      c = vec3(c * (1 + lit) + vec3(lit * 0.2))
-      // A light vignette keeps the eye on the words.
-      const r = vec2(u - 0.5)
-      c = vec3(c * (1 - 0.22 * smoothstep(0.35, 0.95, dot(r, r) * 2.2)))
+      const lit = exp(-dot(d, d) / (2 * 170 * 170)) * a.z * 0.08 * step(2.5, v.q)
+      c = vec3(c * (1 + lit))
       // A fine grain, as film has: an enlarged photo reads as a photo, not as a smear.
       c = vec3(c + grain(p.pixel) * 0.03)
       return vec4(c, 1)

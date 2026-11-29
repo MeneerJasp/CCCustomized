@@ -10,11 +10,12 @@
   smoothed strokes would let the ground show through as lines between rows). The colours are picked by k-means in
   OKLab: as many as fit, each cell its nearest (a cell taking its neighbour's colour to lengthen runs shows as streaks).
 
-  Under the photo sits a thin strip of packed detail, 9% of the window's height: what the cells miss, at 640 x 400.
+  Under the photo sits a thin strip of packed detail, 11% of the window's height: what the cells miss, at 640 x 400.
   It is the brightness the cells lack, in 8 x 8 blocks of cosines (as JPEG keeps a photo); each block is put in one
   of 16 classes, and each class gives every cosine a fixed number of bits, so the GPU can find any of them without
   reading the ones before it. The bytes are drawn as colours: each row of the strip is a grey ramp run through a
-  lookup table (feComponentTransfer), 85 cells of three bytes to a segment, the last byte a check on the rest.
+  lookup table (feComponentTransfer), 85 cells of three bytes to a segment, the last byte a check on the rest. The
+  table's values are written without spaces (".053.502"), which Chromium reads as a list: four characters a byte.
 
   In the desktop app hooks/shaders/photo.ts reads both back, smooths the cells into a photo, adds the detail (its block
   seams smoothed) and a fine grain.
@@ -71,7 +72,7 @@ const DW = 640, DH = 400, BW = DW / 8, BH = DH / 8 // the detail, in 8 x 8 block
 const ROW = 0.0045 // each row of the data strip's share of the window's height; the strip runs along its bottom
 // Three segments a row, each 85 cells of three bytes, its last byte a check on the rest. 85 cells give each cell three
 // levels of its 256-level ramp, its centre on the middle one: the renderer's dithering moves a level by one at most.
-const ROWS = 20, COLS = 3, SEGS = COLS * ROWS, CELLS = 85, PAYLOAD = CELLS * 3 - 1, STRIP = ROWS * ROW
+const ROWS = 24, COLS = 3, SEGS = COLS * ROWS, CELLS = 85, PAYLOAD = CELLS * 3 - 1, STRIP = ROWS * ROW
 const K = 16 // classes of block; each class gives each cosine one of these widths, in bits
 const WIDTHS = [0, 2, 3, 4, 5, 6, 7, 8]
 const TAB = 16, MAP = TAB + K * 64 * 3, DATA = MAP + BW * BH * 4 // bit offsets: q, the classes' widths, each block's class, the cosines
@@ -350,19 +351,21 @@ function pack(code) {
 const check = (bytes, s) => { let c = 0; for (let n = 0; n < PAYLOAD; n++) c = (c + (n + 1) * bytes[s * PAYLOAD + n]) % 251; return c }
 // A byte as a table value, half a level up: the renderer rounds table values down.
 const val = b => (b === 255 ? '1' : ((b + 0.5) / 255).toFixed(3).slice(1))
+// Table values run together (".053.502" is two), save a 1 (byte 255), which needs a space each side.
+const list = vs => vs.reduce((s, v, i) => s + (i && (v === '1' || vs[i - 1] === '1') ? ' ' : '') + v, '')
 /** The strip: row by row, three segments of 85 cells, each cell three bytes in R, G and B. */
 function strip(bytes) {
   let body = ''
   for (let s = 0; s < SEGS; s++) {
     const seg = [...bytes.subarray(s * PAYLOAD, (s + 1) * PAYLOAD), check(bytes, s)], col = s % COLS
-    const t = [0, 1, 2].map(c => Array.from({ length: CELLS }, (_, i) => val(seg[i * 3 + c])).join(' '))
-    body += `<filter id="d${s}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feComponentTransfer>` +
+    const t = [0, 1, 2].map(c => list(Array.from({ length: CELLS }, (_, i) => val(seg[i * 3 + c]))))
+    body += `<filter id="d${s}" x="0" y="0" width="1" height="1"><feComponentTransfer>` +
       ['R', 'G', 'B'].map((ch, c) => `<feFunc${ch} type="discrete" tableValues="${t[c]}"/>`).join('') +
       `</feComponentTransfer></filter><rect${col ? ` x="${col * CELLS}"` : ''} y="${(s - col) / COLS}" width="${CELLS}" height="1" fill="url(#r${col})" filter="url(#d${s})"/>`
   }
   // Cell i's centre at level 3i + 1 of the ramp: the ramp starts a sixth of a cell in.
   const ramp = col => `<linearGradient id="r${col}" gradientUnits="userSpaceOnUse" x1="${col * CELLS + 1 / 6}" x2="${(col + 1) * CELLS + 1 / 6}"><stop offset="0"/><stop offset="1" stop-color="#fff"/></linearGradient>`
-  return [0, 1, 2].map(ramp).join('') + `<g shape-rendering="crispEdges">${body}</g>`
+  return [0, 1, 2].map(ramp).join('') + `<g shape-rendering="crispEdges" color-interpolation-filters="sRGB">${body}</g>`
 }
 
 // ---- Reading it back, as hooks/shaders/photo.ts does (a check that the drawing carries what was packed).
@@ -426,7 +429,7 @@ async function verify(svg, code) {
 /** The background for a loaded <img>: `{ svg, plain, ref, rec, report }`. */
 async function photoToBackground(img) {
   const ref = shrink(img, RW, RH, 2), fine = shrink(img, DW, DH, 3)
-  // The strip's length is fixed by its size (a byte is 4 characters, or 1 for 255): the cells get the rest.
+  // The strip's length is all but fixed by its size (a byte is 4 characters; a 255 is 1 and two spaces): the cells get the rest.
   const room = BUDGET - assemble('', strip(new Uint8Array(SEGS * PAYLOAD))).length
   const best = await bestCells(img, room)
   status('Working out what the cells miss…'); await pause()
