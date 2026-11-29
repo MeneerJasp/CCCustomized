@@ -3,11 +3,11 @@ import { abs, buffer, clamp, cos, dot, dt, exp, first, floor, fract, int, length
 import type { Buffer } from 'claude-code/shader'
 
 // Your photo, live. The app takes no pictures, so tools/photo-to-background.html redraws a photo as a grid of
-// 128 x 80 coloured cells over the window, and packs what the cells miss into a thin strip along its bottom: the
-// brightness of the photo at 640 x 400, as 8 x 8 blocks of cosines (as JPEG keeps a photo), drawn as bytes of colour.
+// 128 x 72 coloured cells (16:9) over the window, and packs what the cells miss into a thin strip along its bottom: the
+// brightness of the photo at 640 x 360, as 8 x 8 blocks of cosines (as JPEG keeps a photo), drawn as bytes of colour.
 // Here both are read back once, when the window opens or changes size: the cells smoothed into a photo again
 // (Catmull-Rom, the way photo editors enlarge), the cosines found, turned back into detail, its block seams smoothed,
-// and added, then sharpened as a photo editor would; a fine grain keeps the enlargement from looking smeared. A row of
+// and added, then sharpened a little as a photo editor would (no grain: it read as noise). It covers the whole window. A row of
 // the strip that did not read back (its check fails, in a very small window) adds no detail; the photo stays, softer.
 // Then it is brought to life: it sits a little deeper than the window and shifts with the pointer, the lower part
 // (nearer) more than the top (farther), as if seen through glass; slow cloud shadows drift over it (Medium up); its
@@ -21,12 +21,12 @@ const v = values({ q: [0, 4], busy: [0, 1] })
 // Must match tools/photo-to-background.html.
 /** The converter's grid of cells. */
 const W = 128
-const H = 80
+const H = 72
 /** The detail's grid, and its 8 x 8 blocks. */
 const DW = 640
-const DH = 400
+const DH = 360
 const BW = 80
-const BH = 50
+const BH = 45
 /** The strip: 24 rows of 3 segments, each 85 cells of three bytes, its last byte a check on the rest. */
 const ROWS = 24
 const COLS = 3
@@ -44,14 +44,14 @@ const HEAD = 10
 /** How much deeper than the window the photo sits, so it can shift without showing an edge. */
 const ZOOM = 1.035
 
-/** Points a cell in the drawing: the photo covers the window above the strip (xMidYMid slice). */
+/** Points a cell in the drawing: the photo whole in the window above the strip (xMidYMid meet), every cell readable. */
 function boxPoints(): number {
-  return max(size.x / W, (size.y * (1 - STRIP)) / H)
+  return min(size.x / W, (size.y * (1 - STRIP)) / H)
 }
 
-/** Points a cell on screen: the photo above the strip, enlarged to cover the window. */
+/** Points a cell on screen: the photo covering the whole window. */
 function cellPoints(): number {
-  return boxPoints() / (1 - STRIP)
+  return max(size.x / W, size.y / H)
 }
 
 /** The drawing's colour at a cell's centre; `cell` counts cells, y up. */
@@ -294,7 +294,7 @@ const crisp: Buffer = buffer({ once: true }, p => {
   const t = vec2(vec2(cellPoints() / (DW / W)) / size)
   const c = vec3(photo.sample(p.uv).rgb)
   const near = vec3(photo.sample(vec2(p.uv + vec2(t.x, 0))).rgb + photo.sample(vec2(p.uv - vec2(t.x, 0))).rgb + photo.sample(vec2(p.uv + vec2(0, t.y))).rgb + photo.sample(vec2(p.uv - vec2(0, t.y))).rgb)
-  return vec4(clamp(vec3(c * 1.7 - near * 0.175), vec3(0), vec3(1)), 1)
+  return vec4(clamp(vec3(c * 1.4 - near * 0.1), vec3(0), vec3(1)), 1)
 })
 
 // xy: where the pointer is, eased, in points; z: how present it is, 0 to 1, eased in and out; w: how far the clouds
@@ -324,14 +324,6 @@ const press: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
   }
   return r
 })
-
-/** A fine, still grain, -0.5 to 0.5, one value a pixel. */
-function grain(pixel: vec2): number {
-  let h = int(pixel.x) * 374761393 + int(pixel.y) * 668265263
-  h = (h ^ (h >>> 13)) * 1274126177
-  h = h ^ (h >>> 16)
-  return unsigned(h & 65535) / 65535 - 0.5
-}
 
 function hash(p: vec2): number {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
@@ -393,8 +385,6 @@ export default shader({
       const d = vec2(at - vec2(a.xy))
       const lit = exp(-dot(d, d) / (2 * 170 * 170)) * a.z * 0.08 * step(2.5, v.q)
       c = vec3(c * (1 + lit))
-      // A fine grain, as film has: an enlarged photo reads as a photo, not as a smear.
-      c = vec3(c + grain(p.pixel) * 0.03)
       return vec4(c, 1)
     }),
   ],

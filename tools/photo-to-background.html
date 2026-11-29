@@ -6,11 +6,11 @@
 <title>Photo to background · CCCustomized</title>
 <!--
   Turns a photo into a CCCustomized background. The app takes no pictures, only vector drawings, so the photo is
-  redrawn as 128 x 80 coloured cells: one stroked path per colour, its runs of cells along each row (pixel-snapped:
+  redrawn as 128 x 72 coloured cells (16:9, the shape of most windows, so little of it is cropped away): one stroked path per colour, its runs of cells along each row (pixel-snapped:
   smoothed strokes would let the ground show through as lines between rows). The colours are picked by k-means in
   OKLab: as many as fit, each cell its nearest (a cell taking its neighbour's colour to lengthen runs shows as streaks).
 
-  Under the photo sits a thin strip of packed detail, 11% of the window's height: what the cells miss, at 640 x 400.
+  Under the photo sits a thin strip of packed detail, 11% of the window's height: what the cells miss, at 640 x 360.
   It is the brightness the cells lack, in 8 x 8 blocks of cosines (as JPEG keeps a photo); each block is put in one
   of 16 classes, and each class gives every cosine a fixed number of bits, so the GPU can find any of them without
   reading the ones before it. The bytes are drawn as colours: each row of the strip is a grey ramp run through a
@@ -40,14 +40,14 @@
   .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px }
   figure { margin: 0 }
   figcaption { font-size: 13px; color: var(--muted); margin-top: 6px }
-  .frame { aspect-ratio: 16 / 10; border-radius: 8px; overflow: hidden; background: var(--line) }
+  .frame { aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: var(--line) }
   .frame > * { display: block; width: 100%; height: 100%; object-fit: cover }
   #status { min-height: 1.5em; color: var(--ink) }
   .actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap }
 </style>
 <main>
   <h1>Photo to background</h1>
-  <p>Choose a photo for CCCustomized. It is redrawn as 128 × 80 coloured cells, small enough for the app's limit for a background drawing, with a thin strip of packed detail along the bottom. In the desktop app the background reads both back into a sharp photo and brings it to life; on your phone it shows softly blurred, without the strip. Everything happens in this page: nothing is uploaded.</p>
+  <p>Choose a photo for CCCustomized. It is redrawn as 128 × 72 coloured cells, small enough for the app's limit for a background drawing, with a thin strip of packed detail along the bottom. In the desktop app the background reads both back into a sharp photo and brings it to life; on your phone it shows softly blurred, without the strip. Everything happens in this page: nothing is uploaded.</p>
   <div class="pick">
     <label class="drop" id="drop" tabindex="0">Drop a photo here, or press to choose one
       <input type="file" id="file" accept="image/*" hidden>
@@ -55,8 +55,8 @@
   </div>
   <p id="status" role="status" aria-live="polite"></p>
   <div class="row">
-    <figure><div class="frame"><canvas id="ref" width="960" height="600"></canvas></div><figcaption>Your photo, cropped to the window's shape</figcaption></figure>
-    <figure><div class="frame"><canvas id="rec" width="960" height="600"></canvas></div><figcaption>In the desktop app, read back and sharpened</figcaption></figure>
+    <figure><div class="frame"><canvas id="ref" width="960" height="540"></canvas></div><figcaption>Your photo, cropped to the window's shape</figcaption></figure>
+    <figure><div class="frame"><canvas id="rec" width="960" height="540"></canvas></div><figcaption>In the desktop app, read back and sharpened</figcaption></figure>
     <figure><div class="frame" id="svg"></div><figcaption>Where shaders don't play: your phone</figcaption></figure>
   </div>
   <div class="actions">
@@ -67,8 +67,8 @@
 </main>
 <script>
 // Must match hooks/shaders/photo.ts.
-const W = 128, H = 80 // the photo's cells
-const DW = 640, DH = 400, BW = DW / 8, BH = DH / 8 // the detail, in 8 x 8 blocks
+const W = 128, H = 72 // the photo's cells, 16:9
+const DW = 640, DH = 360, BW = DW / 8, BH = DH / 8 // the detail, in 8 x 8 blocks
 const ROW = 0.0045 // each row of the data strip's share of the window's height; the strip runs along its bottom
 // Three segments a row, each 85 cells of three bytes, its last byte a check on the rest. 85 cells give each cell three
 // levels of its 256-level ramp, its centre on the middle one: the renderer's dithering moves a level by one at most.
@@ -80,7 +80,7 @@ const TAB = 16, MAP = TAB + K * 64 * 3, DATA = MAP + BW * BH * 4 // bit offsets:
 const BUDGET = 126000
 // The drawing's softening, in cells; the shader undoes it as it reads the cells.
 const SIGMA = 0.3
-const RW = 960, RH = 600
+const RW = 960, RH = 540
 const status = s => { document.getElementById('status').textContent = s }
 const pause = () => new Promise(r => setTimeout(r))
 
@@ -103,7 +103,7 @@ function toRgb(L, a, b) {
 // The photo cropped to 16:10 from its middle, then averaged down to w x h (RGB, 0..255): drawn at f times the
 // size, then each f x f block averaged, so every cell is the true mean of what it covers.
 function shrink(img, w, h, f) {
-  const ar = 16 / 10
+  const ar = W / H
   let sw = img.naturalWidth, sh = img.naturalHeight, sx = 0, sy = 0
   if (sw / sh > ar) { sx = (sw - sh * ar) / 2; sw = sh * ar } else { sy = (sh - sw / ar) / 2; sh = sw / ar }
   const big = document.createElement('canvas'); big.width = w * f; big.height = h * f
@@ -157,7 +157,7 @@ function kmeans(lab, n, k) {
 
 const hex = rgb => '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('')
 
-/** The cells as drawing markup, in a 128 x 80 viewBox. */
+/** The cells as drawing markup, in a 128 x 72 viewBox. */
 function encodeCells(A, pal) {
   const runs = pal.map(() => [])
   for (let y = 0; y < H; y++) {
@@ -185,8 +185,12 @@ function encodeCells(A, pal) {
 const plain = cells => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">${cells}</svg>`
 /** The photo as phones and previews show it, blurred more (hooks/scenes.ts plainPhoto makes the same). */
 const soft = cells => plain(cells).replace(`stdDeviation="${SIGMA}"`, 'stdDeviation="0.6"')
-/** The photo over the window but its bottom strip, the strip of packed detail under it. The app sizes the root to the window. */
-const assemble = (cells, data) => `<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" width="100%" height="${100 - STRIP * 100}%" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice">${cells}</svg>` +
+/**
+ * The photo over the window but its bottom strip, whole (meet: in a wide window the shader would otherwise lose the
+ * cells cut off at the top and bottom, and have to enlarge the photo to hide that), the strip of packed detail under
+ * it. The app sizes the root to the window. The shader shows the photo over the whole window.
+ */
+const assemble = (cells, data) => `<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" width="100%" height="${100 - STRIP * 100}%" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">${cells}</svg>` +
   `<svg id="ccc-data" y="${100 - STRIP * 100}%" width="100%" height="${STRIP * 100}%" viewBox="0 0 ${COLS * CELLS} ${ROWS}" preserveAspectRatio="none">${data}</svg></svg>`
 
 // Catmull-Rom, the way photo editors enlarge: `ch` channels, interleaved.
