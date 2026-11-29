@@ -56,25 +56,30 @@ const PAYLOAD = CELLS * 3 - 1
 const NBYTES = SEGS * PAYLOAD
 const NBITS = NBYTES * 8
 /**
- * Stars, which the converter takes out of the photo and the shader draws back sharp: their count is in the head (8
- * bits), and each takes 40 bits at the end of the bytes, the first star last.
+ * Stars, which the converter takes out of the photo and the shader draws back sharp: their count is in the head (11
+ * bits). They sit at the end of the bytes in order along the rows of the stars' grid, the first star last, 28 bits
+ * each: x in quarter texels (12), where in its row in quarter texels (2), its colour (r, g and b, 4 bits each, a level
+ * L meaning L * L / 225 of full), its spread (2). Before them (going back), each row's star count (4 bits), at most 15.
  */
-const STAR_BITS = 40
+const STAR_BITS = 28
+const ROW_STARS = 15
 const END = NBITS
 /**
  * The layout's mark, in the head. A drawing made by an older converter has another there, and gets no detail rather
  * than the wrong bits read as detail.
  */
-const FORMAT = 166
+const FORMAT = 167
 /** Rows of blocks in the order packed: the brightness's (BH of BW blocks), the blue's, the red's (CBH of CBW). */
 const LINES = BH + 2 * CBH
 /**
- * Bit offsets in the head: the brightness's step and the colour's (16 bits each, in 256ths), the star count (8), the
- * mark (8), where each row of blocks starts (18 bits each), then the two code tables (brightness, colour): how many
- * codes of each length 1 to 12 (8 bits each), then their symbols (run * 16 + size) in code order (8 bits each).
+ * Bit offsets in the head: the brightness's step and the colour's (16 bits each, in 256ths), 8 spare, the mark (8),
+ * the star count (11), 5 spare, where each row of blocks starts (18 bits each), then the two code tables (brightness,
+ * colour): how many codes of each length 1 to 12 (8 bits each), then their symbols (run * 16 + size) in code order (8
+ * bits each).
  */
+const STAR_COUNT = 48
 const START_BITS = 18
-const STARTS = 48
+const STARTS = 64
 const TABLES = STARTS + LINES * START_BITS
 const MAXLEN = 12
 /** The buffers that hold a texel a byte (WW x WH) and a texel a bit (PW x PH), each exactly as many. */
@@ -512,35 +517,45 @@ const photo: Buffer = buffer({ once: true }, p => {
   return vec4(clamp(vec3(s + vec3(e + red, e - (0.2126 * red + 0.0722 * blue) / 0.7152, e + blue)), vec3(0), vec3(1)), 1)
 })
 
+/** For each row of the stars' grid (across, from the top): its first star (x) and how many it has (y). */
+const starRows: Buffer = buffer({ size: [SH, 1], float: 32, filter: 'nearest', once: true }, p => {
+  const counts = END - bitsAt(STAR_COUNT, 11) * STAR_BITS - SH * 4
+  let first = 0
+  // up to 359 rows before it, as 6 x 64: a loop runs at most 64 turns.
+  for (let a = 0; a < 6; a++) {
+    for (let k = 0; k < 64; k++) {
+      if (a * 64 + k + 0.5 < p.cell.x) first = first + bitsAt(counts + (a * 64 + k) * 4, 4)
+    }
+  }
+  return vec4(first, bitsAt(counts + p.cell.x * 4, 4), 0, 1)
+})
+
 /**
- * Star i (across): where its centre is, in texels of the stars' grid from the top left (x, y); its colour, 0 to 31 a
- * channel, packed r * 1024 + g * 32 + b, and 0 where its bits did not read back (z); its spread, in texels (w).
- * Each is x and y in quarter texels (12 and 11 bits), r, g and b (5 bits each), and its spread (2 bits).
+ * Star i (across): where its centre is, in texels of the stars' grid from the top left (x, y); its colour, a level 0
+ * to 15 a channel, packed r * 256 + g * 16 + b, and 0 where its bits did not read back (z); its spread, in texels (w).
+ * Its row is the last whose first star is at or before it.
  */
-const starList: Buffer = buffer({ size: [256, 1], float: 32, filter: 'nearest', once: true }, p => {
+const starList: Buffer = buffer({ size: [2048, 1], float: 32, filter: 'nearest', once: true }, p => {
+  let row = 0
+  for (let k = 0; k < 9; k++) {
+    const next = row + signed(int(256) >> int(k))
+    if (next < SH - 0.5 && starRows.at(vec2(min(next, SH - 1), 0)).x < p.cell.x + 0.5) row = next
+  }
   const pos = END - (p.cell.x + 1) * STAR_BITS
-  const x = bitsAt(pos, 12)
-  const y = bitsAt(pos + 12, 11)
-  const r = bitsAt(pos + 23, 5)
-  const g = bitsAt(pos + 28, 5)
-  const b = bitsAt(pos + 33, 5)
-  const real = step(p.cell.x + 0.5, bitsAt(32, 8)) * fineAt(pos) * fineAt(pos + STAR_BITS - 1) * trusted()
-  return vec4((x + 0.5) / 4, (y + 0.5) / 4, (r * 1024 + g * 32 + b) * real, 0.2 + 0.15 * bitsAt(pos + 38, 2))
+  const r = bitsAt(pos + 14, 4)
+  const g = bitsAt(pos + 18, 4)
+  const b = bitsAt(pos + 22, 4)
+  const real = step(p.cell.x + 0.5, bitsAt(STAR_COUNT, 11)) * fineAt(pos) * fineAt(pos + STAR_BITS - 1) * trusted()
+  return vec4((bitsAt(pos, 12) + 0.5) / 4, (row * 4 + bitsAt(pos + 12, 2) + 0.5) / 4, (r * 256 + g * 16 + b) * real, 0.2 + 0.15 * bitsAt(pos + 26, 2))
 })
 
 /** For each texel of the stars' grid (y up): 1 + the star whose centre is in it, else 0. The converter keeps one a texel. */
 const starGrid: Buffer = buffer({ size: [SW, SH], float: 32, filter: 'nearest', once: true }, p => {
-  const n = bitsAt(32, 8)
-  const row = SH - 1 - p.cell.y
+  const row = starRows.at(vec2(SH - 1 - p.cell.y, 0))
   let found = 0
-  // Up to 255 stars, as 4 x 64: a loop runs at most 64 turns.
-  for (let a = 0; a < 4; a++) {
-    for (let k = 0; k < 64; k++) {
-      const i = a * 64 + k
-      const s = starList.at(vec2(i, 0))
-      const here = step(i + 0.5, n) * (1 - step(0.5, abs(floor(s.x) - p.cell.x))) * (1 - step(0.5, abs(floor(s.y) - row)))
-      found = max(found, here * (i + 1))
-    }
+  for (let k = 0; k < ROW_STARS; k++) {
+    const s = starList.at(vec2(row.x + k, 0))
+    found = max(found, step(k + 0.5, row.y) * (1 - step(0.5, abs(floor(s.x) - p.cell.x))) * (row.x + k + 1))
   }
   return vec4(found, 0, 0, 1)
 })
@@ -564,10 +579,10 @@ const crisp: Buffer = buffer({ once: true }, p => {
       const id = starGrid.at(vec2(floor(d) + vec2(i - 2, j - 2))).r
       const s = starList.at(vec2(max(id - 1, 0), 0))
       const off = vec2(vec2(s.xy) - here)
-      const r = over(s.z, 1024)
-      const g = over(s.z - r * 1024, 32)
-      const b = s.z - r * 1024 - g * 32
-      light = vec3(light + vec3(r, g, b) * ((8 / 255) * exp(-dot(off, off) / (2 * s.w * s.w)) * step(0.5, id)))
+      const r = over(s.z, 256)
+      const g = over(s.z - r * 256, 16)
+      const b = s.z - r * 256 - g * 16
+      light = vec3(light + vec3(r * r, g * g, b * b) * ((1 / 225) * exp(-dot(off, off) / (2 * s.w * s.w)) * step(0.5, id)))
     }
   }
   return vec4(clamp(vec3(c * 1.4 - near * 0.1 + light), vec3(0), vec3(1)), 1)
@@ -630,6 +645,7 @@ export default shader({
     detail,
     tone,
     photo,
+    starRows,
     starList,
     starGrid,
     crisp,

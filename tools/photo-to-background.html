@@ -81,19 +81,22 @@ const ROW = 0.0045 // each row of the data strip's share of the window's height;
 // Three segments a row, each 85 cells of three bytes, its last byte a check on the rest. 85 cells give each cell three
 // levels of its 256-level ramp, its centre on the middle one: the renderer's dithering moves a level by one at most.
 const ROWS = 28, COLS = 3, SEGS = COLS * ROWS, CELLS = 85, PAYLOAD = CELLS * 3 - 1, STRIP = ROWS * ROW
-// Stars: bright points the shader draws sharp, instead of the blocks smearing them. Each takes 40 bits at the end of
-// the bytes, the first star last: x and y in quarter texels of the stars' grid (12 and 11 bits), its colour (r, g and
-// b, 5 bits each, eight levels a step) and its spread (2 bits).
-const STAR_BITS = 40, MAX_STARS = 255, END = SEGS * PAYLOAD * 8
+// Stars: bright points the shader draws sharp, instead of the blocks smearing them (or losing the faint ones). They
+// sit at the end of the bytes, in order along the rows of the stars' grid, the first star last: each takes 28 bits,
+// x in quarter texels (12), where in its row it is in quarter texels (2), its colour (r, g and b, 4 bits each, a
+// level L meaning L * L / 225 of full) and its spread (2). Before them (going back) each row's star count, 4 bits.
+const STAR_BITS = 28, MAX_STARS = 2047, ROW_STARS = 15, END = SEGS * PAYLOAD * 8
 // The layout's mark: a shader that finds another (a drawing made by an older converter) adds no detail rather than
 // reading the wrong bits. Raise it whenever the layout changes.
-const FORMAT = 0xa6
+const FORMAT = 0xa7
 // Rows of blocks in the order they are packed: the brightness's (BH of BW blocks), the blue's, the red's (CBH of CBW).
 const LINES = BH + 2 * CBH
-// The head, in bits: the brightness's step and the colour's (16 bits each, in 256ths of a level), the star count (8),
-// the mark (8), where each row of blocks starts (18 bits each), then the two code tables (brightness, colour): how many
-// codes of each length 1 to 12 (8 bits each), then their symbols in code order (8 bits each).
-const START_BITS = 18, STARTS = 48, TABLES = STARTS + LINES * START_BITS, MAXLEN = 12
+// The head, in bits: the brightness's step and the colour's (16 bits each, in 256ths of a level), 8 spare, the mark
+// (8), the star count (11), 5 spare, where each row of blocks starts (18 bits each), then the two code tables
+// (brightness, colour): how many codes of each length 1 to 12 (8 bits each), then their symbols in code order (8 each).
+const STAR_COUNT = 48, START_BITS = 18, STARTS = 64, TABLES = STARTS + LINES * START_BITS, MAXLEN = 12
+/** The bits n stars take at the end, with the rows' counts. */
+const starBits = n => n * STAR_BITS + SH * 4
 // Fits the look's svg limit (131,072) with room for the name.
 const BUDGET = 126000
 // The drawing's softening, in cells; the shader undoes it as it reads the cells.
@@ -418,8 +421,9 @@ function pack(code, stars) {
   const put = (v, n) => { for (let i = n - 1; i >= 0; i--) { if ((v >> i) & 1) out[pos >> 3] |= 128 >> (pos & 7); pos++ } }
   put(Math.round(code.qy * 256), 16)
   put(Math.round(code.qc * 256), 16)
-  put(stars.length, 8)
+  pos = 40
   put(FORMAT, 8)
+  put(stars.length, 11)
   pos = TABLES
   for (const t of code.tables) { for (let l = 1; l <= MAXLEN; l++) put(t.counts[l], 8); for (const s of t.order) put(s, 8) }
   const starts = []
@@ -428,11 +432,13 @@ function pack(code, stars) {
     const t = code.tables[+(l >= BH)]
     for (const codes of blocks) for (const [s, v, w] of codes) { const [c, n] = t.code[s]; put(c, n); if (w) put(v, w) }
   })
-  if (pos > END - stars.length * STAR_BITS) throw new Error('The detail did not fit.')
+  if (pos > END - starBits(stars.length)) throw new Error('The detail did not fit.')
   const end = pos
   pos = STARTS
   for (const s of starts) put(s, START_BITS)
-  stars.forEach((st, i) => { pos = END - (i + 1) * STAR_BITS; put(st.x, 12); put(st.y, 11); put(st.r, 5); put(st.g, 5); put(st.b, 5); put(st.s, 2) })
+  stars.forEach((st, i) => { pos = END - (i + 1) * STAR_BITS; put(st.x, 12); put(st.y & 3, 2); put(st.r, 4); put(st.g, 4); put(st.b, 4); put(st.s, 2) })
+  pos = END - starBits(stars.length)
+  for (let r = 0; r < SH; r++) put(stars.filter(st => st.y >> 2 === r).length, 4)
   return { bytes: out, used: end }
 }
 // Each segment's last byte: its bytes weighed by place, so a misread byte or two shows.
@@ -562,12 +568,13 @@ function decode(bytes, good) {
   }
   return { qy, qc, y: plane(DW, DH, 0, qy), b: plane(CW, CH, BH, qc), r: plane(CW, CH, BH + CBH, qc), stars: starsOf(bits, fine) }
 }
-/** The stars, as the shader reads them; one whose bits did not read back is left out. */
+/** The stars, as the shader reads them (each one's row from the rows' counts); one whose bits did not read back is left out. */
 function starsOf(bits, fine) {
-  const out = []
-  for (let i = 0; i < bits(32, 8); i++) {
+  const n = bits(STAR_COUNT, 11), rows = END - starBits(n), out = []
+  let i = 0
+  for (let r = 0; r < SH; r++) for (let c = bits(rows + r * 4, 4); c > 0; c--, i++) {
     const p = END - (i + 1) * STAR_BITS
-    if (fine(p) && fine(p + STAR_BITS - 1)) out.push({ x: bits(p, 12), y: bits(p + 12, 11), r: bits(p + 23, 5), g: bits(p + 28, 5), b: bits(p + 33, 5), s: bits(p + 38, 2) })
+    if (i < n && fine(p) && fine(p + STAR_BITS - 1)) out.push({ x: bits(p, 12), y: r * 4 + bits(p + 12, 2), r: bits(p + 14, 4), g: bits(p + 18, 4), b: bits(p + 22, 4), s: bits(p + 26, 2) })
   }
   return out
 }
@@ -592,6 +599,8 @@ function toneCells(cells) {
 }
 /** A star's spread, in texels of the stars' grid. */
 const spread = st => 0.2 + 0.15 * st.s
+/** A star's colour level as light, 0 to 255. */
+const shine = L => (L * L * 255) / 225
 /**
  * The stars added to an RGB picture w x h of the whole photo (as the shader adds them): each a small round glow,
  * its colour at the centre. Sign -1 takes them out instead.
@@ -601,19 +610,25 @@ function addStars(rgb, w, h, stars, sign = 1) {
   for (const st of stars) {
     const cx = (st.x + 0.5) / 4 * k, cy = (st.y + 0.5) / 4 * k, sg = spread(st), r = Math.ceil(3 * sg * k + 1)
     for (let y = Math.max(0, Math.floor(cy) - r); y <= Math.min(h - 1, Math.floor(cy) + r); y++) for (let x = Math.max(0, Math.floor(cx) - r); x <= Math.min(w - 1, Math.floor(cx) + r); x++) {
-      const d2 = ((x + 0.5 - cx) / k) ** 2 + ((y + 0.5 - cy) / k) ** 2, a = Math.exp(-d2 / (2 * sg * sg)) * 8 * sign
+      const d2 = ((x + 0.5 - cx) / k) ** 2 + ((y + 0.5 - cy) / k) ** 2, a = Math.exp(-d2 / (2 * sg * sg)) * sign
       const o = (y * w + x) * 3
-      rgb[o] += st.r * a; rgb[o + 1] += st.g * a; rgb[o + 2] += st.b * a
+      rgb[o] += shine(st.r) * a; rgb[o + 1] += shine(st.g) * a; rgb[o + 2] += shine(st.b) * a
     }
   }
 }
 /**
- * The stars: points a few pixels across, much brighter than everything around them, looked for at three pixels a
- * texel of their grid. Lines (a disk's streaks, a cloud's edge) stay with the blocks: a star is dim again three pixels
- * out on every side. Brightest first, one to a texel, at most MAX_STARS. Gives them as packed, and the photo at that
- * size with them taken out, for the cells and the blocks.
+ * Which bright points count as stars: t how far one stands above what lies under it, g what lies under it, ring how
+ * bright it still is three pixels out (a share of t). Faint ones count on a dark sky; on anything brighter a point has
+ * to stand out at least as far as its ground.
  */
-function findStars(img) {
+const STAR_RULE = (t, g, ring) => t >= 12 && (g < 40 || t >= g) && ring <= 0.45
+/**
+ * The stars: points a few pixels across, brighter than everything around them, looked for at three pixels a texel of
+ * their grid. Lines (a disk's streaks, a cloud's edge) stay with the blocks: a star is dim again three pixels out on
+ * every side. Brightest first, one to a texel, ROW_STARS to a row of texels, at most MAX_STARS; given in order along
+ * the rows, as packed, with the photo at that size with them taken out, for the cells and the blocks.
+ */
+function findStars(img, rule = STAR_RULE) {
   const w = SW * 3, h = SH * 3, n = w * h, px = shrink(img, w, h, 1), Y = new Float32Array(n)
   for (let i = 0; i < n; i++) Y[i] = luma(px, i)
   // What lies under the stars: the darkest within 3 pixels, then the brightest of that within 3 (an opening).
@@ -629,15 +644,14 @@ function findStars(img) {
   const ground = pass(pass(pass(pass(Y, true, Math.min), false, Math.min), true, Math.max), false, Math.max)
   const top = new Float32Array(n)
   for (let i = 0; i < n; i++) top[i] = Y[i] - ground[i]
-  const RING = [[3, 0], [-3, 0], [0, 3], [0, -3], [2, 2], [-2, 2], [2, -2], [-2, -2]], level = v => Math.max(0, Math.min(31, Math.round(v / 8)))
+  const RING = [[3, 0], [-3, 0], [0, 3], [0, -3], [2, 2], [-2, 2], [2, -2], [-2, -2]], level = v => Math.max(0, Math.min(15, Math.round(Math.sqrt(Math.max(0, v) / 255) * 15)))
   const found = []
   for (let y = 4; y < h - 4; y++) for (let x = 4; x < w - 4; x++) {
     const t = top[y * w + x]
-    // a star shines against the dark: at least twice as bright as the ground around it (a white roof in daylight is not one)
-    if (t < 24 || ground[y * w + x] * 2 > Y[y * w + x]) continue
+    if (t < 6) continue
     let peak = true
     for (let j = -2; j <= 2 && peak; j++) for (let i = -2; i <= 2; i++) { const v = top[(y + j) * w + x + i]; if (v > t || (v === t && (j < 0 || (j === 0 && i < 0)))) { peak = false; break } }
-    if (!peak || Math.max(...RING.map(([i, j]) => top[(y + j) * w + x + i])) > 0.3 * t) continue
+    if (!peak || !rule(t, ground[y * w + x], Math.max(...RING.map(([i, j]) => top[(y + j) * w + x + i])) / t)) continue
     let sw = 0, sx = 0, sy = 0
     for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const v = Math.max(0, top[(y + j) * w + x + i]); sw += v; sx += v * i; sy += v * j }
     const cx = sx / sw, cy = sy / sw
@@ -650,11 +664,12 @@ function findStars(img) {
     found.push({ x: Math.min(SW * 4 - 1, Math.floor((x + 0.5 + cx) / 3 * 4)), y: Math.min(SH * 4 - 1, Math.floor((y + 0.5 + cy) / 3 * 4)), r, g, b, s, t })
   }
   found.sort((a, b) => b.t - a.t)
-  const taken = new Set(), stars = []
+  const taken = new Set(), perRow = new Array(SH).fill(0), stars = []
   for (const { t, ...st } of found) {
-    const key = (st.x >> 2) * 4096 + (st.y >> 2)
-    if (stars.length < MAX_STARS && !taken.has(key) && st.r + st.g + st.b > 0) { taken.add(key); stars.push(st) }
+    const key = (st.x >> 2) * 4096 + (st.y >> 2), row = st.y >> 2
+    if (stars.length < MAX_STARS && !taken.has(key) && perRow[row] < ROW_STARS && st.r + st.g + st.b > 0) { taken.add(key); perRow[row]++; stars.push(st) }
   }
+  stars.sort((a, b) => (a.y >> 2) - (b.y >> 2) || a.x - b.x)
   addStars(px, w, h, stars, -1)
   return { stars, px, w, h }
 }
@@ -690,9 +705,9 @@ async function verify(svg, code, stars) {
 }
 
 /** The background for a loaded <img>: `{ svg, plain, ref, rec, report }`. */
-async function photoToBackground(img) {
+async function photoToBackground(img, rule) {
   status('Finding the stars…'); await pause()
-  const found = findStars(img), clean = document.createElement('canvas'), stars = found.stars
+  const found = findStars(img, rule), clean = document.createElement('canvas'), stars = found.stars
   clean.width = found.w; clean.height = found.h
   const id = new ImageData(found.w, found.h)
   for (let i = 0; i < found.w * found.h; i++) { for (let c = 0; c < 3; c++) id.data[i * 4 + c] = Math.round(found.px[i * 3 + c]); id.data[i * 4 + 3] = 255 }
@@ -710,7 +725,7 @@ async function photoToBackground(img) {
     const fc = shrink(clean, CW, CH, 4), nc = upsample(cells, W, H, CW, CH, 3), B = new Float32Array(CW * CH), Rd = new Float32Array(CW * CH)
     for (let i = 0; i < CW * CH; i++) { const y1 = luma(fc, i), y0 = luma(nc, i); B[i] = fc[i * 3 + 2] - y1 - (nc[i * 3 + 2] - y0); Rd[i] = fc[i * 3] - y1 - (nc[i * 3] - y0) }
     status('Packing the detail…'); await pause()
-    code = fitCodes(fdct(R, DW, DH), fdct(B, CW, CH), fdct(Rd, CW, CH), END - stars.length * STAR_BITS)
+    code = fitCodes(fdct(R, DW, DH), fdct(B, CW, CH), fdct(Rd, CW, CH), END - starBits(stars.length))
     svg = assemble(best.cells, strip(pack(code, stars).bytes))
     if (svg.length <= BUDGET) break
     room -= svg.length - BUDGET + 200
