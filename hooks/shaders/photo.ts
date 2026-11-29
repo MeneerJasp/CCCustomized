@@ -37,8 +37,19 @@ const SEGS = ROWS * COLS
 const STRIP = ROWS * 0.0045
 const CELLS = 85
 const PAYLOAD = CELLS * 3 - 1
-/** Bit offsets in the bytes: the step, each class's widths (16 classes, 3 bits a cosine), each block's class (4 bits), the cosines. */
-const TAB = 16
+/**
+ * Stars, which the converter takes out of the photo and the shader draws back sharp: their count is in the head (8
+ * bits, after the step), and each takes 40 bits at the end of the bytes, the first star last.
+ */
+const STAR_BITS = 40
+const END = SEGS * PAYLOAD * 8
+/**
+ * The layout's mark, after the step and the star count. A drawing made by an older converter has another there, and
+ * gets no detail rather than the wrong bits read as detail.
+ */
+const FORMAT = 165
+/** Bit offsets in the bytes: the step, the star count, the mark, each class's widths (16 classes, 3 bits a cosine), each block's class (4 bits), the cosines. */
+const TAB = 32
 const MAP = TAB + 16 * 64 * 3
 const DATA = MAP + BW * BH * 4
 /** The segments that hold everything before the cosines. */
@@ -94,11 +105,11 @@ const good: Buffer = buffer({ size: [SEGS, 1], filter: 'nearest', once: true }, 
   return vec4(1 - step(0.5, abs(sum - bytesAt(vec2(CELLS - 1, p.cell.x)).b)), 0, 0, 1)
 })
 
-/** 1 when every segment before the cosines read back, else 0: no detail at all without them. */
+/** 1 when every segment before the cosines read back and the layout is this one, else 0: no detail at all without them. */
 const trusted: Buffer = buffer({ size: [1, 1], filter: 'nearest', once: true }, () => {
   let all = 1
   for (let s = 0; s < HEAD; s++) all = all * good.at(vec2(s, 0)).r
-  return vec4(all, 0, 0, 1)
+  return vec4(all * (1 - step(0.5, abs(bitsAt(24, 8) - FORMAT))), 0, 0, 1)
 })
 
 /** Byte p of the packed detail, 0 to 255. */
@@ -237,6 +248,29 @@ const cells: Buffer = buffer({ size: [W, H], filter: 'linear', once: true }, p =
   return vec4(clamp(vec3(read(c) * 1.15 - side * 0.0375), vec3(0), vec3(1)), 1)
 })
 
+/**
+ * The cells' colours, each averaged with the cells around it (5 x 5) of nearly the same colour, keeping its own
+ * brightness: a palette of a few dozen colours draws a flat dark sky as blotches of its nearest darks, and their
+ * average is the sky's own colour, while a real change of colour stays. The detail was worked out against these.
+ */
+const tone: Buffer = buffer({ size: [W, H], filter: 'linear', once: true }, p => {
+  const c = vec3(cells.at(p.cell).rgb)
+  let sum = vec3(0)
+  let weight = 0
+  for (let j = 0; j < 5; j++) {
+    for (let i = 0; i < 5; i++) {
+      const n = vec3(cells.at(vec2(clamp(vec2(p.cell + vec2(i - 2, j - 2)), vec2(0), vec2(W - 1, H - 1)))).rgb)
+      const d = vec3(n - c)
+      const w = exp(-dot(d, d) * 650.25)
+      sum = vec3(sum + n * w)
+      weight = weight + w
+    }
+  }
+  const avg = vec3(sum / weight)
+  const lift = dot(c, vec3(0.2126, 0.7152, 0.0722)) - dot(avg, vec3(0.2126, 0.7152, 0.0722))
+  return vec4(clamp(vec3(avg + lift), vec3(0), vec3(1)), 1)
+})
+
 /** Catmull-Rom weights at `f`, 0 to 1 past the texel before: w0, w1 + w2, w3, and where the middle pair is read. */
 function weights(f: vec2): vec4 {
   const w0 = vec2(f * (f * (1 - f * 0.5) - 0.5))
@@ -257,15 +291,15 @@ const photo: Buffer = buffer({ once: true }, p => {
   let a = vec2((t1 - 1) / vec2(W, H))
   let b = vec2((t1 + w2 / vec2(w.zw)) / vec2(W, H))
   let c = vec2((t1 + 2) / vec2(W, H))
-  let s = vec3(cells.sample(vec2(a.x, a.y)).rgb * (w.x * w.y))
-  s = vec3(s + cells.sample(vec2(b.x, a.y)).rgb * (w.z * w.y))
-  s = vec3(s + cells.sample(vec2(c.x, a.y)).rgb * (w3.x * w.y))
-  s = vec3(s + cells.sample(vec2(a.x, b.y)).rgb * (w.x * w.w))
-  s = vec3(s + cells.sample(vec2(b.x, b.y)).rgb * (w.z * w.w))
-  s = vec3(s + cells.sample(vec2(c.x, b.y)).rgb * (w3.x * w.w))
-  s = vec3(s + cells.sample(vec2(a.x, c.y)).rgb * (w.x * w3.y))
-  s = vec3(s + cells.sample(vec2(b.x, c.y)).rgb * (w.z * w3.y))
-  s = vec3(s + cells.sample(vec2(c.x, c.y)).rgb * (w3.x * w3.y))
+  let s = vec3(tone.sample(vec2(a.x, a.y)).rgb * (w.x * w.y))
+  s = vec3(s + tone.sample(vec2(b.x, a.y)).rgb * (w.z * w.y))
+  s = vec3(s + tone.sample(vec2(c.x, a.y)).rgb * (w3.x * w.y))
+  s = vec3(s + tone.sample(vec2(a.x, b.y)).rgb * (w.x * w.w))
+  s = vec3(s + tone.sample(vec2(b.x, b.y)).rgb * (w.z * w.w))
+  s = vec3(s + tone.sample(vec2(c.x, b.y)).rgb * (w3.x * w.w))
+  s = vec3(s + tone.sample(vec2(a.x, c.y)).rgb * (w.x * w3.y))
+  s = vec3(s + tone.sample(vec2(b.x, c.y)).rgb * (w.z * w3.y))
+  s = vec3(s + tone.sample(vec2(c.x, c.y)).rgb * (w3.x * w3.y))
   // The detail, on its grid of five times the cells.
   const d = vec2(at * (DW / W))
   t1 = vec2(floor(d - 0.5) + 0.5)
@@ -289,14 +323,64 @@ const photo: Buffer = buffer({ once: true }, p => {
 })
 
 /**
+ * Star i (across): where its centre is, in texels of the detail from the top left (x, y); its colour, 0 to 31 a
+ * channel, packed r * 1024 + g * 32 + b, and 0 where its bits did not read back (z); its spread, in texels (w).
+ * Each is x and y in quarter texels (12 and 11 bits), r, g and b (5 bits each), and its spread (2 bits).
+ */
+const starList: Buffer = buffer({ size: [256, 1], float: 32, filter: 'nearest', once: true }, p => {
+  const pos = END - (p.cell.x + 1) * STAR_BITS
+  const x = bitsAt(pos, 8) * 16 + bitsAt(pos + 8, 4)
+  const y = bitsAt(pos + 12, 8) * 8 + bitsAt(pos + 20, 3)
+  const r = bitsAt(pos + 23, 5)
+  const g = bitsAt(pos + 28, 5)
+  const b = bitsAt(pos + 33, 5)
+  const real = step(p.cell.x + 0.5, bitsAt(16, 8)) * fine(pos) * fine(pos + STAR_BITS - 1) * trusted.at(vec2(0)).r
+  return vec4((x + 0.5) / 4, (y + 0.5) / 4, (r * 1024 + g * 32 + b) * real, 0.2 + 0.15 * bitsAt(pos + 38, 2))
+})
+
+/** For each texel of the detail (y up): 1 + the star whose centre is in it, else 0. The converter keeps one a texel. */
+const starGrid: Buffer = buffer({ size: [DW, DH], float: 32, filter: 'nearest', once: true }, p => {
+  const n = bitsAt(16, 8)
+  const row = DH - 1 - p.cell.y
+  let found = 0
+  // Up to 255 stars, as 4 x 64: a loop runs at most 64 turns.
+  for (let a = 0; a < 4; a++) {
+    for (let k = 0; k < 64; k++) {
+      const i = a * 64 + k
+      const s = starList.at(vec2(i, 0))
+      const here = step(i + 0.5, n) * (1 - step(0.5, abs(floor(s.x) - p.cell.x))) * (1 - step(0.5, abs(floor(s.y) - row)))
+      found = max(found, here * (i + 1))
+    }
+  }
+  return vec4(found, 0, 0, 1)
+})
+
+/**
  * The photo sharpened (an unsharp mask a detail texel wide), as an editor sharpens an enlargement: the edges the
- * detail carries read crisp instead of soft. Once, so it costs nothing a frame.
+ * detail carries read crisp instead of soft. Then the stars, each a small round glow drawn at the screen's own
+ * sharpness, from the texels around (5 x 5: a star has faded to nothing two texels out). Once, so it costs nothing a
+ * frame.
  */
 const crisp: Buffer = buffer({ once: true }, p => {
   const t = vec2(vec2(cellPoints() / (DW / W)) / size)
   const c = vec3(photo.sample(p.uv).rgb)
   const near = vec3(photo.sample(vec2(p.uv + vec2(t.x, 0))).rgb + photo.sample(vec2(p.uv - vec2(t.x, 0))).rgb + photo.sample(vec2(p.uv + vec2(0, t.y))).rgb + photo.sample(vec2(p.uv - vec2(0, t.y))).rgb)
-  return vec4(clamp(vec3(c * 1.4 - near * 0.1), vec3(0), vec3(1)), 1)
+  // Where this point is in texels of the detail: y up (d), and from the top as the stars are kept (here).
+  const d = vec2(vec2((p.point - size * 0.5) / cellPoints() + vec2(W, H) * 0.5) * (DW / W))
+  const here = vec2(d.x, DH - d.y)
+  let light = vec3(0)
+  for (let j = 0; j < 5; j++) {
+    for (let i = 0; i < 5; i++) {
+      const id = starGrid.at(vec2(floor(d) + vec2(i - 2, j - 2))).r
+      const s = starList.at(vec2(max(id - 1, 0), 0))
+      const off = vec2(vec2(s.xy) - here)
+      const r = over(s.z, 1024)
+      const g = over(s.z - r * 1024, 32)
+      const b = s.z - r * 1024 - g * 32
+      light = vec3(light + vec3(r, g, b) * ((8 / 255) * exp(-dot(off, off) / (2 * s.w * s.w)) * step(0.5, id)))
+    }
+  }
+  return vec4(clamp(vec3(c * 1.4 - near * 0.1 + light), vec3(0), vec3(1)), 1)
 })
 
 // xy: where the pointer is, eased, in points; z: how present it is, 0 to 1, eased in and out; w: how far the clouds
@@ -353,7 +437,10 @@ export default shader({
     across2,
     detail,
     cells,
+    tone,
     photo,
+    starList,
+    starGrid,
     crisp,
     aim,
     press,
