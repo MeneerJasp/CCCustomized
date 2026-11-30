@@ -1,5 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
+import { flockOf } from '../hooks/backdrop'
 import { start, world } from './helpers'
 
 // The app is alive: a Live background is told how busy Claude is, so it livens while a turn runs and settles after.
@@ -82,6 +83,21 @@ test('a photo converted by tools/photo-to-background.html is read back into a ph
   expect((await ui.find({ type: 'Shader' }))?.props).toMatchObject({ module: 'hooks/shaders/photo.ts', values: { q: 3, busy: 0 } })
   expect((await ui.find({ type: 'Svg' }))?.props.source).toBe(PHOTO)
   await ui.unmount()
+})
+
+test('a photo with a flock has the photo shader draw its gulls; a photo without has none', async ($, on) => {
+  const FLOCK = PHOTO.replace('<svg xmlns', '<svg data-flock="12 0.31 0.04 0.044 #050525" xmlns')
+  world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Landscape', svg: FLOCK } } })
+  await start($)
+  const ui = await $.ui.mount(backdrop('ccc-custom'))
+  expect((await ui.find({ type: 'Shader' }))?.props).toMatchObject({
+    module: 'hooks/shaders/photo.ts',
+    values: { q: 3, busy: 0, birds: 12, flockY: 0.31, flockH: 0.04, flockW: 0.044, ink: 0x050525 },
+  })
+  expect((await ui.find({ type: 'Svg' }))?.props.source).toBe(FLOCK)
+  await ui.unmount()
+  expect(flockOf(PHOTO)).toEqual({ birds: 0 })
+  expect(flockOf('<svg data-flock="40 0.5 0.1 0.05 #ffffff"/>').birds).toBe(12)
 })
 
 test('a photo converted before its detail was drawn as Braille shows as the plain photo on desktop, which the photo shader could not read', async ($, on) => {

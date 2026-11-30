@@ -1,5 +1,5 @@
 // cccustomized ccc6c6dd5f062a9
-import { abs, buffer, clamp, cos, dot, dt, exp, first, floor, int, length, max, min, mix, normalize, picture, PI, pointers, scene, shader, signed, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { abs, buffer, clamp, cos, dot, dt, exp, first, floor, fract, int, length, max, min, mix, normalize, picture, PI, pointers, scene, shader, signed, sin, size, smoothstep, step, still, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
 import type { Buffer } from 'claude-code/shader'
 
 // Your photo, live. The app takes no pictures, so tools/photo-to-background.html redraws a photo as a grid of
@@ -26,8 +26,19 @@ import type { Buffer } from 'claude-code/shader'
 // reads the photo once, so slower graphics cards can still draw it at full resolution. Nothing else darkens, hazes or
 // brightens it, so it looks like the photo: drifting cloud shadows and breathing highlights cost it 5.7 dB against
 // the original on screen (39 to 33 dB, measured). Shader space is y up; the drawing's is y down.
+// A photo can also have a flock of gulls flying across it (see flock): the app plays a shader only with nothing beside
+// it, so anything moving over the photo has to be drawn here.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+/** The most gulls a flock has. */
+const MAX_BIRDS = 12
+/** The flock's tiles, in photo pixels (see aim): a whole number of them across and down. */
+const TILE = 40
+/** The texel of aim that holds no gull. */
+const NONE = 2 + MAX_BIRDS
+// The flock (backdrop.tsx reads it off the drawing): how many birds; the middle of the band they fly in and its half
+// height, as fractions of the photo's height from the top; the largest wingspan, as a fraction of its width; their
+// colour as 0xRRGGBB. None for any other photo.
+const v = values({ q: [0, 4], busy: [0, 1], birds: [0, MAX_BIRDS], flockY: [0, 1], flockH: [0, 0.5], flockW: [0, 0.2], ink: [0, 16777215] })
 
 // Must match tools/photo-to-background.html: the literals below. Everything else is worked out from them, as the
 // converter does, so a change of grid cannot leave a stale offset behind (one did: the coefficients read from the
@@ -1072,15 +1083,51 @@ const crisp: Buffer = buffer({ once: true }, p => {
   return vec4(clamp(vec3(c * (1 + k) - near * (k * 0.25) + light), vec3(0), vec3(1)), clamp(fine + 0.5, 0, 1))
 })
 
+/** A number from 0 to 1 for n, the same every frame. */
+const hash = (n: number): number => fract(sin(n * 91.73 + 7.1) * 43758.5453)
+
+/**
+ * Gull i of the flock this frame: xy its middle in photo pixels (1920 x 1080, y down), z half its wingspan, w how far
+ * its wrists rise above its body, in pixels (down to -0.45 of that in one beat, then a glide). They fly right to left
+ * across their band, each at its own height and size, the nearer (bigger) faster and beating their wings slower,
+ * rising and falling a little. Still under Reduce Motion. One beyond the flock is far off the photo.
+ */
+function gull(i: number): vec4 {
+  const t = time * (1 - still)
+  const near = hash(i + 1) * hash(i + 1)
+  const half = 960 * v.flockW * (0.25 + 0.75 * near)
+  const x = (1 - fract(t / (56 - 22 * near) + hash(i + 41.9))) * (1920 + 4 * half) - 2 * half
+  const y = 1080 * (v.flockY + v.flockH * (2 * hash(i + 17.3) - 1)) + 6.5 * sin(6.2832 * (t / (5 + 4 * hash(i + 63.1)) + hash(i + 41.9)))
+  const beat = fract(t / (1.3 + 0.8 * near) + hash(i + 63.1))
+  const lift = 1 - 1.45 * step(beat, 0.55) * (0.5 - 0.5 * cos((beat / 0.55) * 6.2832))
+  return i < v.birds - 0.5 ? vec4(x, y, max(half, 1), -lift * half) : vec4(-1e5, 0, 1, 0)
+}
+
 /**
  * The pointer, in two texels (one pass, so the decoding can have another). Texel 0: xy where the pointer is, eased, in
  * points; z how present it is, 0 to 1, eased in and out. Texel 1, the latest press: xy where, z how long ago, w 1 if
  * there is one. Its ripple alone is drawn, so the picture works out one ripple a pixel rather than one for every
- * pointer, which slower graphics cards paid for in resolution.
+ * pointer, which slower graphics cards paid for in resolution. Then a texel for each gull (see gull), the rest of the
+ * row none. Under that row the photo in tiles of TILE pixels, each holding the texels of the first four gulls that
+ * reach into it (NONE for none): a pixel draws those alone, not the whole flock. A fifth would lose its part there; in
+ * 400 frames of a flock of 12 no tile had more than four.
  */
-const aim: Buffer = buffer({ size: [2, 1], float: 32 }, p => {
+const aim: Buffer = buffer({ size: [1920 / TILE, 1080 / TILE + 1], float: 32 }, p => {
   let out = vec4(0, 0, 9, 0)
-  if (p.cell.x < 0.5) {
+  if (p.cell.y > 0.5) {
+    const mid = vec2(vec2(p.cell.x, p.cell.y - 1) * TILE + TILE / 2)
+    out = vec4(NONE)
+    for (let i = 0; i < MAX_BIRDS; i++) {
+      const g = gull(i)
+      // How far a gull reaches (see flock): its wingtips, and up or down its wings' rise and its body's thickness.
+      if (abs(mid.x - g.x) < TILE / 2 + g.z + 1 && abs(mid.y - g.y) < TILE / 2 + 0.4 * abs(g.w) + 0.16 * g.z + 1.5) {
+        if (out.x > NONE - 0.5) out = vec4(i + 2, NONE, NONE, NONE)
+        else if (out.y > NONE - 0.5) out = vec4(out.x, i + 2, NONE, NONE)
+        else if (out.z > NONE - 0.5) out = vec4(out.x, out.y, i + 2, NONE)
+        else if (out.w > NONE - 0.5) out = vec4(out.x, out.y, out.z, i + 2)
+      }
+    }
+  } else if (p.cell.x < 0.5) {
     let target = vec2(size * 0.5)
     let here = 0
     for (const q of pointers) {
@@ -1093,10 +1140,12 @@ const aim: Buffer = buffer({ size: [2, 1], float: 32 }, p => {
     const from = first ? target : vec2(last.xy)
     const was = first ? 0 : last.z
     out = vec4(vec2(mix(from, target, 1 - exp(-dt * 2.5))), mix(was, here, 1 - exp(-dt * 3)), 0)
-  } else {
+  } else if (p.cell.x < 1.5) {
     for (const q of pointers) {
       if (q.down > 0.5 && q.age < out.z) out = vec4(vec2(q.at), q.age, 1)
     }
+  } else {
+    out = gull(p.cell.x - 2)
   }
   return out
 })
@@ -1112,6 +1161,32 @@ function sharpAt(uv: vec2): vec3 {
   const f = vec2(t - floor(t))
   const c = vec4(crisp.sample(uv))
   return vec3(clamp(vec3(c.rgb + (c.a - 0.5) * (f.x * (1 - f.x) + f.y * (1 - f.y))), vec3(0), vec3(1)))
+}
+
+/**
+ * How much of the pixel at `at` (photo pixels, y down) the gull in aim's texel `texel` covers (see gull). A gull is
+ * two wings bent up at the wrists about its body, the tips a little higher, thinning to them; its edge is drawn a
+ * pixel soft. In polynomials: the validator prices sines and steps here dearly, as every pixel works them out.
+ */
+function wings(at: vec2, texel: number): number {
+  const b = aim.at(vec2(texel, 0))
+  const a = abs(at.x - b.x) / b.z
+  // The wing's middle line, 0.3 up at the wrist (a half out) and 0.36 at the tip; its half thickness, a bump for the
+  // body; the tip cut off a pixel soft.
+  const m = b.w * a * (1.181 + a * (-1.504 + a * 0.683))
+  const half = b.z * (0.11 - 0.11 * a + 0.05 * max(1 - 7 * a, 0))
+  return clamp(min(half + 0.5 - abs(at.y - b.y - m), (1 - a) * b.z + 0.5), 0, 1)
+}
+
+/** The flock over the photo at `uv`: the gulls its tile holds (see aim). */
+function flock(uv: vec2, base: vec3): vec3 {
+  const at = vec2(uv.x * 1920, (1 - uv.y) * 1080)
+  const r = floor(v.ink / 65536)
+  const g = floor((v.ink - r * 65536) / 256)
+  const ink = vec3(vec3(r, g, v.ink - r * 65536 - g * 256) / 255)
+  const tile = aim.at(vec2(floor(at.x / TILE), max(floor(at.y / TILE), 0) + 1))
+  const cover = max(max(wings(at, tile.x), wings(at, tile.y)), max(wings(at, tile.z), wings(at, tile.w)))
+  return vec3(mix(base, ink, cover))
 }
 
 export default shader({
@@ -1161,7 +1236,8 @@ export default shader({
       // A soft light where the pointer is (High up).
       const d = vec2(at - vec2(a.xy))
       const lit = exp(-dot(d, d) / (2 * 170 * 170)) * a.z * 0.08 * step(2.5, v.q)
-      return vec4(vec3(sharpAt(uv) * (1 + lit)), 1)
+      const lens = vec3(sharpAt(uv) * (1 + lit))
+      return vec4(v.birds > 0.5 ? flock(uv, lens) : lens, 1)
     }),
   ],
 })
