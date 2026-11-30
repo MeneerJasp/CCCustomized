@@ -9,12 +9,14 @@ import { cover } from './cover'
 import { applyNow, ATTR_NAMES, moreRow } from './customize'
 import { FAMILIES, FAMILY_NAMES, THEMES, themeById, themeColors } from './library'
 import { parseColor, themeFromColor } from './palette'
-import { bannerSvg, previewSvg, swatches } from './preview'
+import { previewSvg, swatches } from './preview'
 import {
   applyDefault,
   applyDraft,
   applyRef,
+  chip,
   currentRef,
+  FOLDED_ROWS,
   openStudio,
   readStudio,
   refKey,
@@ -53,8 +55,14 @@ const rowsAtom = atom({ plugin: 'cccustomized', key: 'studioRows' } as const, { 
 // Per row: Show all, From a colour and More, each open or closed.
 const sectionsAtom = atom({ plugin: 'cccustomized', key: 'sections' } as const, {} as Record<string, Sections>)
 
-type Sections = { all: boolean; colour: boolean; more: boolean }
-const CLOSED: Sections = { all: false, colour: false, more: false }
+type Sections = { all: boolean; filter: boolean; more: boolean }
+const CLOSED: Sections = { all: false, filter: false, more: false }
+
+const VIEWS: [StudioView, string][] = [
+  ['themes', 'Themes'],
+  ['backgrounds', 'Backgrounds'],
+  ['looks', 'Looks'],
+]
 
 /** Cards per row for the conversation's width. */
 export const perRow = (columns: number): number => (columns >= 120 ? 4 : columns >= 80 ? 3 : columns >= 44 ? 2 : 1)
@@ -84,7 +92,7 @@ export type Item = { ref: ThemeRef; key: string; name: string; family: Family | 
 
 const TABS: [StudioTab, string][] = [
   ['all', 'All'],
-  ['fav', '★ Favourites'],
+  ['fav', 'Favourites'],
   ['recent', 'Recent'],
   ['mine', 'Mine'],
 ]
@@ -240,11 +248,11 @@ export function registerStudio(on: On): void {
     const found = filterThemes({ query, tab, family, favourites, recent, mine })
     const across = perRow(e.viewport?.columns ?? 100)
     const width = `${Math.floor(100 / across)}%`
-    // Browsing everything shows two rows until Show all; a search, tab or family shows every match.
+    // Browsing everything folds to a few rows until Show all; a search, tab or family shows every match.
     const isBrowsing = query.trim() === '' && tab === 'all' && family === null
     const cards: Card[] = isBrowsing ? [appDefault(), ...found] : found
-    const canFold = isBrowsing && cards.length > across * 2
-    const items = canFold && !open.all ? cards.slice(0, across * 2) : cards
+    const canFold = isBrowsing && cards.length > across * FOLDED_ROWS
+    const items = canFold && !open.all ? cards.slice(0, across * FOLDED_ROWS) : cards
     const grid: Card[][] = []
     for (let i = 0; i < items.length; i += across) grid.push(items.slice(i, i + across))
 
@@ -256,11 +264,10 @@ export function registerStudio(on: On): void {
       const isApplied = ref === null ? current === null && look?.colors === undefined : currentKey === refKey(ref)
       const apply = () => (ref === null ? applyDefault($) : applyRef($, ref))
       const accent = item.colors.roles?.accent
-      const family = ref === null ? "the app's own" : item.family === 'mine' ? 'mine' : FAMILY_NAMES[item.family].toLowerCase()
       // A theme made for one mode says so: applying it changes the app's light or dark.
-      const tag = item.colors.only === 'dark' ? 'dark only' : item.colors.only === 'light' ? 'light only' : family
+      const only = item.colors.only === 'dark' ? 'dark only' : item.colors.only === 'light' ? 'light only' : ''
       // ✓, the name, the tag and the star: the tag gives way first when the card is too narrow.
-      const familyLabel = item.name.length + tag.length + 6 <= cardColumns ? tag : ''
+      const tag = item.name.length + only.length + 6 <= cardColumns ? only : ''
       return (
         <Box
           key={`card:${item.key}`}
@@ -276,8 +283,9 @@ export function registerStudio(on: On): void {
           {picture(el, canDraw, item.colors, ref === null ? 'App default preview' : `${item.name} theme preview`)}
           <Box flexDirection="row" justifyContent="space-between">
             <Button key={ref === null ? 'apply-default' : `apply:${item.key}`} plain onPress={apply}>
-              {isApplied ? '✓ ' : ''}
-              <Text bold>{item.name}</Text> <Text dimColor>{familyLabel}</Text>
+              {isApplied ? <Text color={accent}>✓ </Text> : ''}
+              <Text bold={isApplied}>{item.name}</Text>
+              {tag !== '' ? <Text dimColor> {tag}</Text> : ''}
             </Button>
             <Box key={`tools:${item.key}`} flexDirection="row" gap={1} position="relative">
               {item.family === 'mine' && item.canFavourite && (
@@ -292,45 +300,29 @@ export function registerStudio(on: On): void {
       )
     }
 
-    const appliedName = current === null ? null : refName(current, mine)
-    const appliedColors = current === null ? null : colorsOf(current)
-    const frameAccent = appliedColors?.roles?.accent
-    const appliedFamily = current?.kind === 'library' ? themeById(current.id)?.family : undefined
-    const subtitle = `${appliedName ?? "The app's own look"}${appliedFamily ? ` · ${FAMILY_NAMES[appliedFamily].toLowerCase()}` : ''} · ${THEMES.length} themes, or make one from any colour`
+    const frameAccent = current === null ? undefined : colorsOf(current)?.roles?.accent
     const empty = query.trim() !== '' ? `No theme matches "${query.trim()}".` : EMPTY[tab]
     const view = await read($, viewAtom)
     const isPending = await read($, pendingAtom)
     const galleryOpts = { canDraw, across, width, cardColumns, showAll: open.all, look, accent: frameAccent }
     const bg =
       view === 'backgrounds' ? await backgroundsView($, el, galleryOpts) : view === 'looks' ? await looksView($, el, galleryOpts) : null
-    const title = view === 'looks' ? 'Looks' : bg ? 'Backgrounds' : 'Themes'
-    const words = bg ? bg.subtitle : subtitle
 
     return (
-      <Box key="studio-frame" flexDirection="column" borderStyle="round" paddingX={1} gap={1} {...(frameAccent ? { borderColor: frameAccent } : {})}>
-        {canDraw ? (
-          <el.Svg source={bannerSvg({ title, subtitle: words, colors: appliedColors })} alt={`${title}: ${bg ? bg.name : (appliedName ?? "the app's own look")}`} />
-        ) : (
-          <Box flexDirection="column">
-            <Text size="title" bold>
-              {title}
-            </Text>
-            <Text dimColor>{words}</Text>
+      <Box key="studio-frame" flexDirection="column" borderStyle="round" borderDimColor paddingX={1} gap={1}>
+        <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" gap={1}>
+          <Box flexDirection="row" gap={1}>
+            {VIEWS.map(([v, label]) => (
+              <Button key={`view:${v}`} label={label} {...chip(view === v)} onPress={() => setView($, v)} />
+            ))}
           </Box>
-        )}
-        <Box flexDirection="row" gap={1}>
-          <Button key="view:looks" label="Looks" variant={view === 'looks' ? 'primary' : 'secondary'} onPress={() => setView($, 'looks')} />
-          <Button key="view:themes" label="Themes" variant={bg ? 'secondary' : 'primary'} onPress={() => setView($, 'themes')} />
-          <Button key="view:backgrounds" label="Backgrounds" variant={view === 'backgrounds' ? 'primary' : 'secondary'} onPress={() => setView($, 'backgrounds')} />
+          {!bg && (
+            <Box width="40%">
+              <Input key="search" placeholder="Search themes" value={query} onInput={(v: string) => setQuery($, v)} onSubmit={(v: string) => setQuery($, v)} />
+            </Box>
+          )}
         </Box>
-        <Text dimColor>
-          {notice ??
-            (view === 'looks'
-              ? 'Press a look: theme, background and type change together.'
-              : bg
-                ? 'Press a background: it shows behind the whole app.'
-                : 'Press a theme: it applies to the whole app at once.')}
-        </Text>
+        {notice !== null && <Text dimColor>{notice}</Text>}
         {owners.length > 0 && (
           <Text dimColor>
             {owners.map(o => `${ATTR_NAMES[o.attr] ?? o.attr} set by ${o.plugin}`).join(' · ')}. Yours fills in the rest.
@@ -338,29 +330,29 @@ export function registerStudio(on: On): void {
         )}
         {bg ? bg.gallery : (
         <Box key="themes-side" flexDirection="column" gap={1}>
-        <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
-          {TABS.map(([id, label]) => (
-            <Button key={`tab:${id}`} label={label} variant={tab === id ? 'primary' : 'secondary'} onPress={() => setTab($, id)} />
-          ))}
-          <Text dimColor>│</Text>
-          {FAMILIES.map(f => (
-            <Button
-              key={`fam:${f}`}
-              variant={family === f ? 'primary' : 'secondary'}
-              {...(family === f ? {} : { plain: true as const })}
-              onPress={() => setFamily($, f)}
-            >
-              <Text color={FAMILY_DOTS[f]}>●</Text> {FAMILY_NAMES[f]}
-            </Button>
-          ))}
+        <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" gap={1}>
+          <Box flexDirection="row" gap={1}>
+            {TABS.map(([id, label]) => (
+              <Button key={`tab:${id}`} label={label} {...chip(tab === id)} onPress={() => setTab($, id)} />
+            ))}
+          </Box>
+          <Button
+            key="section:filter"
+            label={`Filter${family ? `: ${FAMILY_NAMES[family]}` : ''} ${open.filter ? '▴' : '▾'}`}
+            plain
+            {...(family || open.filter ? {} : { dimColor: true })}
+            onPress={() => toggleSection($, id, 'filter')}
+          />
         </Box>
-        <Input
-          key="search"
-          placeholder={`Search ${THEMES.length + mine.length} themes by name or family`}
-          value={query}
-          onInput={(v: string) => setQuery($, v)}
-          onSubmit={(v: string) => setQuery($, v)}
-        />
+        {open.filter && (
+          <Box key="filter" flexDirection="row" flexWrap="wrap" gap={1} borderStyle="round" borderDimColor paddingX={1}>
+            {FAMILIES.map(f => (
+              <Button key={`fam:${f}`} label={FAMILY_NAMES[f]} {...chip(family === f)} onPress={() => setFamily($, f)}>
+                <Text color={FAMILY_DOTS[f]}>●</Text> {FAMILY_NAMES[f]}
+              </Button>
+            ))}
+          </Box>
+        )}
         {items.length === 0 ? (
           <Text dimColor>{empty}</Text>
         ) : (
@@ -373,49 +365,50 @@ export function registerStudio(on: On): void {
         </Box>
         )}
         <Box flexDirection="row" flexWrap="wrap" justifyContent="space-between" alignItems="center" gap={1}>
-          <Box flexDirection="row" flexWrap="wrap" gap={1}>
+          <Box flexDirection="row" gap={1}>
             {(bg ? bg.canFold : canFold) && (
               <Button
                 key="show-all"
-                label={open.all ? 'Show fewer' : `Show all ${bg ? bg.total : found.length}`}
+                label={open.all ? 'Show fewer ▴' : `Show all ${bg ? bg.total : found.length} ▾`}
                 plain
+                dimColor
                 onPress={() => toggleSection($, id, 'all')}
               />
             )}
-            {!bg && <Button key="section:colour" label={`From a colour ${open.colour ? '▾' : '▸'}`} plain onPress={() => toggleSection($, id, 'colour')} />}
-            {!bg && <Button key="section:more" label={`More ${open.more ? '▾' : '▸'}`} plain onPress={() => toggleSection($, id, 'more')} />}
           </Box>
-          <Box flexDirection="row" gap={1}>
-            {bg && isPending && <Button key="apply-now" label="Apply now" variant="primary" onPress={() => applyNow($)} />}
+          <Box flexDirection="row" gap={1} alignItems="center">
+            {isPending && <Button key="apply-now" label="Apply now" variant="primary" onPress={() => applyNow($)} />}
+            <Button key="section:more" label="More options" plain {...(open.more ? {} : { dimColor: true })} onPress={() => toggleSection($, id, 'more')}>
+              •••
+            </Button>
             <Button key="undo" label="Undo" onPress={() => undoLook($)} />
-            {!bg && <Button key="surprise" label="🎲 Surprise me" onPress={() => surprise($)} />}
             <Button key="done" label="Done" variant="primary" onPress={() => foldStudio($)} />
           </Box>
         </Box>
-        {!bg && open.colour && (
-        <Box key="from-colour" flexDirection="column" borderStyle="round" paddingX={1} gap={1}>
-          <Text>
-            <Text bold>From a colour</Text> <Text dimColor>a whole theme, light and dark</Text>
-          </Text>
-          <Input
-            key="draft"
-            placeholder="#d6336c, or a name like teal"
-            value={draft}
-            onInput={(v: string) => setDraft($, v)}
-            onSubmit={(v: string) => applyDraft($, v)}
-          />
-          {draftSeed !== null && (
-            <Box key="draft-preview" flexDirection="column" width={width}>
-              {picture(el, canDraw, themeFromColor(draftSeed), `Preview of a theme from ${draftSeed}`)}
+        {open.more && (
+          <Box key="more" flexDirection="column" gap={1} borderStyle="round" borderDimColor paddingX={1}>
+            <Box flexDirection="row" gap={1} alignItems="center">
+              <Box flexGrow={1}>
+                <Input
+                  key="draft"
+                  label="Make one from a colour"
+                  placeholder="#d6336c, or a name like teal"
+                  value={draft}
+                  onInput={(v: string) => setDraft($, v)}
+                  onSubmit={(v: string) => applyDraft($, v)}
+                />
+              </Box>
+              <Button key="draft-apply" label="Make theme" onPress={() => applyTypedDraft($)} />
+              <Button key="draft-save" label="Save to Mine" plain onPress={() => saveDraft($)} />
             </Box>
-          )}
-          <Box flexDirection="row" gap={1}>
-            <Button key="draft-apply" label="Make theme" variant="primary" onPress={() => applyTypedDraft($)} />
-            <Button key="draft-save" label="Save to Mine" onPress={() => saveDraft($)} />
+            {draftSeed !== null && (
+              <Box key="draft-preview" flexDirection="column" width={width}>
+                {picture(el, canDraw, themeFromColor(draftSeed), `Preview of a theme from ${draftSeed}`)}
+              </Box>
+            )}
+            {moreRow($, el, look, await read($, blocksAtom), await read($, stripAtom), <Button key="surprise" label="Surprise me" onPress={() => surprise($)} />)}
           </Box>
-        </Box>
         )}
-        {!bg && open.more && moreRow($, el, look, isPending, await read($, blocksAtom), await read($, stripAtom))}
       </Box>
     )
   }).catch(($, e, next) => {

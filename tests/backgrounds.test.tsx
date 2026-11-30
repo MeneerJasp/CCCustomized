@@ -24,8 +24,8 @@ test('Backgrounds shows No background, Add your own, then the library as moving 
   await start($)
   const ui = await openBackgrounds($, { columns: 130 })
   expect((await cardKeys(ui)).slice(0, 4)).toEqual(['bg:none', 'bg-add', `bg:${BACKGROUNDS[0]!.id}`, `bg:${BACKGROUNDS[1]!.id}`])
-  // Two rows of four until Show all.
-  expect(await cardKeys(ui)).toHaveLength(8)
+  // Three rows of four until Show all.
+  expect(await cardKeys(ui)).toHaveLength(12)
   const pictures = await ui.findAll({ type: 'Svg' })
   expect(pictures.some(p => p.props.source === SCENES[`ccc-${BACKGROUNDS[0]!.id}`])).toBe(true)
   await ui.press({ key: 'show-all' })
@@ -176,10 +176,10 @@ test('a Live background in use shows a quality row, High by default; the choice 
   const { stored } = world(on, { look: { v: 1, backdrop: { scene: 'ccc-live-tide' } } })
   await start($)
   const ui = await openBackgrounds($)
-  expect((await ui.find({ key: 'bg-quality:3' }))?.props).toMatchObject({ variant: 'primary' })
+  expect((await ui.find({ key: 'bg-quality:3' }))?.props).toMatchObject({ variant: 'secondary' })
   await ui.press({ key: 'bg-quality:1' })
   expect(stored.bgQuality).toEqual({ 'live-tide': 1 })
-  expect((await ui.find({ key: 'bg-quality:1' }))?.props).toMatchObject({ variant: 'primary' })
+  expect((await ui.find({ key: 'bg-quality:1' }))?.props).toMatchObject({ variant: 'secondary' })
   expect(await ui.find({ text: /only the drawing moves/i })).toBeDefined()
   await ui.press({ key: 'bg-group:nature' })
   await ui.press({ key: 'bg:aurora' })

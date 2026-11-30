@@ -147,7 +147,7 @@ export const customize = ($: { command: { run: (e: never) => Promise<unknown> } 
 
 /**
  * Opens the studio the way a person does (/customize, drawn in its output row) and mounts that row.
- * `full` also opens Show all, From a colour and More, so every key is on screen.
+ * `full` also opens Show all, Filter and •••, so every key is on screen.
  */
 export async function openStudio<S extends Surface = 'desktop'>(
   $: { command: { run: (e: never) => Promise<unknown> }; ui: { mount: (t: never) => Promise<unknown> } },
@@ -164,7 +164,7 @@ export async function openStudio<S extends Surface = 'desktop'>(
   }
   if (opts.full) {
     await ui.press({ key: 'show-all' })
-    await ui.press({ key: 'section:colour' })
+    await ui.press({ key: 'section:filter' })
     await ui.press({ key: 'section:more' })
   }
   return ui

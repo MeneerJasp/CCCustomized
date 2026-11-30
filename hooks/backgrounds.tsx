@@ -7,7 +7,7 @@ import { loadLook } from './look'
 import { sceneKit } from './scene-kit'
 import { BACKGROUNDS, BG_GROUPS } from './scene-library'
 import { checkSceneSvg, plainPhoto } from './scenes'
-import { changeLook, note, offerPrompt, say } from './studio-state'
+import { changeLook, chip, FOLDED_ROWS, note, offerPrompt, say } from './studio-state'
 
 // The Backgrounds side of the studio: No background, Add your own, the library as moving pictures, and My
 // backgrounds (scenes Claude drew for the person, kept in the store). Applying one keeps the rest of the look.
@@ -103,7 +103,7 @@ export async function backgroundsView(
   $: EngineInterface,
   el: El,
   opts: { canDraw: boolean; across: number; width: string; cardColumns: number; showAll: boolean; look: Look | null; accent: string | undefined },
-): Promise<{ gallery: unknown; canFold: boolean; total: number; name: string; subtitle: string }> {
+): Promise<{ gallery: unknown; canFold: boolean; total: number }> {
   const { Box, Text, Button, Svg } = el
   const group = await read($, groupAtom)
   const mine = await readMyScenes($)
@@ -144,8 +144,8 @@ export async function backgroundsView(
       remove: () => removeMyScene($, m.id),
     })),
   ]
-  const canFold = group === null && cards.length > opts.across * 2
-  const shown = canFold && !opts.showAll ? cards.slice(0, opts.across * 2) : cards
+  const canFold = group === null && cards.length > opts.across * FOLDED_ROWS
+  const shown = canFold && !opts.showAll ? cards.slice(0, opts.across * FOLDED_ROWS) : cards
   const rows: Card[][] = []
   for (let i = 0; i < shown.length; i += opts.across) rows.push(shown.slice(i, i + opts.across))
 
@@ -193,8 +193,7 @@ export async function backgroundsView(
           <Button
             key={`bg-group:${g}`}
             label={label}
-            variant={group === g ? 'primary' : 'secondary'}
-            {...(group === g ? {} : { plain: true as const })}
+            {...chip(group === g)}
             onPress={() => setGroup($, g)}
           />
         ))}
@@ -207,8 +206,7 @@ export async function backgroundsView(
               <Button
                 key={`bg-quality:${level}`}
                 label={label}
-                variant={level === quality ? 'primary' : 'secondary'}
-                {...(level === quality ? {} : { plain: true as const })}
+                {...chip(level === quality)}
                 onPress={() => setQuality($, liveOn.id, level)}
               />
             ))}
@@ -223,7 +221,5 @@ export async function backgroundsView(
       ))}
     </Box>
   )
-  const name =
-    current === 'none' ? 'No background' : (BACKGROUNDS.find(b => b.id === current)?.name ?? mine.find(m => m.id === current)?.name ?? 'A background of your own')
-  return { gallery, canFold, total: cards.length, name, subtitle: `${name} · ${BACKGROUNDS.length} backgrounds, or add your own` }
+  return { gallery, canFold, total: cards.length }
 }

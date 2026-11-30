@@ -248,3 +248,9 @@ export async function setTab($: EngineInterface, tab: StudioTab): Promise<void> 
 export async function setFamily($: EngineInterface, family: Family | null): Promise<void> {
   await update($, familyAtom, current => (current === family ? null : family))
 }
+
+/** Rows of cards a gallery shows until Show all. */
+export const FOLDED_ROWS = 3
+
+/** A choice among several: the chosen one drawn as a button, the rest as quiet text. */
+export const chip = (isOn: boolean) => (isOn ? { variant: 'secondary' as const } : { plain: true as const, dimColor: true })

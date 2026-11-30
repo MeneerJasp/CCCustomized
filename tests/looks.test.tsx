@@ -26,10 +26,9 @@ test('the studio has a Looks view, and pressing a look sets theme, background an
   await start($)
   const ui = await openStudio($, { columns: 130 })
   await ui.press({ key: 'view:looks' })
-  // Two rows of four until Show all, as the other galleries.
-  expect(await lookKeys(ui)).toEqual(LOOKS.slice(0, 8).map(l => `look:${l.id}`))
-  await ui.press({ key: 'show-all' })
+  // Three rows of four, as the other galleries: all twelve looks fit, so there is no Show all.
   expect(await lookKeys(ui)).toEqual(LOOKS.map(l => `look:${l.id}`))
+  expect(await ui.find({ key: 'show-all' })).toBeUndefined()
   const rainy = LOOKS.find(l => l.id === 'rainy-evening')!
   await ui.press({ key: 'look:rainy-evening' })
   expect(stored.look).toEqual(rainy.look)

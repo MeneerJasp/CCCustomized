@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Look } from '../types'
 import { cover } from './cover'
 import { SCENES } from './scenes'
-import { changeLook, note, say } from './studio-state'
+import { changeLook, FOLDED_ROWS, note, say } from './studio-state'
 
 // Looks: a whole mood in one press. Each sets a theme, a background and the conversation's type together, chosen to
 // belong to each other. Undo steps back to the whole look before.
@@ -46,11 +46,11 @@ export async function looksView(
   $: EngineInterface,
   el: El,
   opts: { canDraw: boolean; across: number; width: string; cardColumns: number; showAll: boolean; look: Look | null; accent: string | undefined },
-): Promise<{ gallery: unknown; canFold: boolean; total: number; name: string; subtitle: string }> {
+): Promise<{ gallery: unknown; canFold: boolean; total: number }> {
   const { Box, Text, Button, Svg } = el
   const current = currentLook(opts.look)
-  const canFold = LOOKS.length > opts.across * 2
-  const shown = canFold && !opts.showAll ? LOOKS.slice(0, opts.across * 2) : LOOKS
+  const canFold = LOOKS.length > opts.across * FOLDED_ROWS
+  const shown = canFold && !opts.showAll ? LOOKS.slice(0, opts.across * FOLDED_ROWS) : LOOKS
   const rows: LookCard[][] = []
   for (let i = 0; i < shown.length; i += opts.across) rows.push(shown.slice(i, i + opts.across))
   const card = (c: LookCard) => {
@@ -88,6 +88,5 @@ export async function looksView(
       ))}
     </Box>
   )
-  const name = LOOKS.find(l => l.id === current)?.name ?? 'No look in use'
-  return { gallery, canFold, total: LOOKS.length, name, subtitle: `${name} · ${LOOKS.length} looks: theme, background and type in one press` }
+  return { gallery, canFold, total: LOOKS.length }
 }

@@ -325,13 +325,13 @@ test('cards per row follow the conversation width: 4, 3, 2, 1', async ($, on) =>
   }
 })
 
-test('the gallery shows two rows until Show all; a search shows every match', async ($, on) => {
+test('the gallery shows three rows until Show all; a search shows every match', async ($, on) => {
   world(on)
   await start($)
   const ui = await openStudio($, { columns: 130 })
-  // Two rows of four: App default, then seven themes.
+  // Three rows of four: App default, then eleven themes.
   expect(await ui.find({ key: 'apply-default' })).toBeDefined()
-  expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('apply:'))).toHaveLength(7)
+  expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('apply:'))).toHaveLength(11)
   await ui.press({ key: 'show-all' })
   expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('apply:'))).toHaveLength(34)
   await ui.press({ key: 'show-all' })
@@ -341,18 +341,40 @@ test('the gallery shows two rows until Show all; a search shows every match', as
   await ui.unmount()
 })
 
-test('From a colour and More open and close with a button', async ($, on) => {
+test('Filter and ••• open and close with a button; ••• holds the colour box, Surprise me and the rest', async ($, on) => {
   world(on)
   await start($)
   const ui = await openStudio($)
-  expect(await ui.find({ key: 'draft' })).toBeUndefined()
-  expect(await ui.find({ key: 'font' })).toBeUndefined()
-  await ui.press({ key: 'section:colour' })
-  expect(await ui.find({ key: 'draft' })).toBeDefined()
+  for (const key of ['fam:warm', 'draft', 'surprise', 'font', 'reset']) expect({ key, shown: !!(await ui.find({ key })) }).toEqual({ key, shown: false })
+  await ui.press({ key: 'section:filter' })
+  expect(await ui.find({ key: 'fam:warm' })).toBeDefined()
   await ui.press({ key: 'section:more' })
-  expect(await ui.find({ key: 'font' })).toBeDefined()
-  await ui.press({ key: 'section:colour' })
+  for (const key of ['draft', 'surprise', 'font', 'reset']) expect({ key, shown: !!(await ui.find({ key })) }).toEqual({ key, shown: true })
+  await ui.press({ key: 'section:filter' })
+  await ui.press({ key: 'section:more' })
+  expect(await ui.find({ key: 'fam:warm' })).toBeUndefined()
   expect(await ui.find({ key: 'draft' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a family picked under a closed Filter is named on the Filter button', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openStudio($)
+  await ui.press({ key: 'section:filter' })
+  await ui.press({ key: 'fam:cool' })
+  await ui.press({ key: 'section:filter' })
+  expect((await ui.find({ key: 'section:filter' }))?.props.label).toBe('Filter: Cool ▾')
+  await ui.unmount()
+})
+
+test('the chosen view, tab and family are drawn as buttons, the others as quiet text', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await openStudio($, { full: true })
+  await ui.press({ key: 'fam:warm' })
+  for (const key of ['view:themes', 'tab:all', 'fam:warm']) expect({ key, props: (await ui.find({ key }))?.props }).toMatchObject({ key, props: { variant: 'secondary' } })
+  for (const key of ['view:looks', 'tab:fav', 'fam:cool']) expect({ key, props: (await ui.find({ key }))?.props }).toMatchObject({ key, props: { plain: true, dimColor: true } })
   await ui.unmount()
 })
 
@@ -425,41 +447,22 @@ test('a full Mine says so instead of dropping the oldest', async ($, on) => {
   await ui.unmount()
 })
 
-test('a card too narrow for its family leaves the family out rather than clipping', async ($, on) => {
+test('cards carry only their name: no family on the card', async ($, on) => {
   world(on)
   await start($)
-  const ui = await openStudio($, { full: true, columns: 80 })
-  expect((await ui.find({ key: 'apply:contrast' }))?.text).not.toContain('high contrast')
+  const ui = await openStudio($, { full: true })
+  expect((await ui.find({ key: 'apply:ember' }))?.text.trim()).toBe('Ember')
   await ui.unmount()
 })
 
 // ── Hero card ─────────────────────────────
 
-import { checkSceneSvg } from '../hooks/scenes'
-
-test('the banner is painted in the applied theme and names it', async ($, on) => {
+test('no banner and no hint line: the studio opens on the view switch, then the cards', async ($, on) => {
   world(on, { look: { v: 1, preset: 'fjord' } })
   await start($)
   const ui = await openStudio($)
-  const banner = await ui.find({ type: 'Svg' })
-  expect(banner?.props.alt).toBe('Themes: Fjord')
-  expect(String(banner?.props.source)).toContain(themeColors(themeById('fjord')!).roles?.accent ?? 'none')
-  expect(checkSceneSvg(String(banner?.props.source))).toBeNull()
-  await ui.unmount()
-  const term = await openStudio($, { surface: 'terminal', id: 'studio-2' })
-  expect(await term.find({ type: 'Svg' })).toBeUndefined()
-  expect(await term.find({ text: /^Themes$/ })).toBeDefined()
-  await term.unmount()
-})
-
-test('a hand-edited Mine name is escaped in the banner, never drawn as markup', async ($, on) => {
-  world(on, { mine: [{ id: 'mine-d6336c', name: '<script>&x"', seed: '#d6336c' }], look: { v: 1, seed: '#d6336c' } })
-  await start($)
-  const ui = await openStudio($)
-  const source = String((await ui.find({ type: 'Svg' }))?.props.source)
-  expect(source).not.toContain('<script>')
-  expect(source).toContain('&lt;script&gt;&amp;x&quot;')
-  expect(checkSceneSvg(source)).toBeNull()
+  expect((await ui.find({ type: 'Svg' }))?.props.alt).toBe('App default preview')
+  expect(await ui.find({ text: /Press a theme/ })).toBeUndefined()
   await ui.unmount()
 })
 
@@ -475,16 +478,17 @@ test('the theme in use has a bold frame in its accent; the others a light one', 
 test('each family chip carries its colour dot', async ($, on) => {
   world(on)
   await start($)
-  const ui = await openStudio($)
+  const ui = await openStudio($, { full: true })
   for (const key of ['fam:warm', 'fam:cool', 'fam:pastel']) expect({ key, dot: (await ui.find({ key }))?.text.includes('●') }).toEqual({ key, dot: true })
   await ui.unmount()
 })
 
-test('the whole studio sits in one frame in the accent colour', async ($, on) => {
+test('the whole studio sits in one quiet frame', async ($, on) => {
   world(on, { look: { v: 1, preset: 'ember' } })
   await start($)
   const ui = await openStudio($)
-  expect((await ui.find({ key: 'studio-frame' }))?.props).toMatchObject({ borderColor: themeColors(themeById('ember')!).roles?.accent })
+  expect((await ui.find({ key: 'studio-frame' }))?.props).toMatchObject({ borderStyle: 'round', borderDimColor: true })
+  expect((await ui.find({ key: 'studio-frame' }))?.props.borderColor).toBeUndefined()
   await ui.unmount()
 })
 
@@ -518,7 +522,7 @@ test('App default with nothing else in the look removes the look', async ($, on)
 test('App default shows only while browsing everything', async ($, on) => {
   world(on)
   await start($)
-  const ui = await openStudio($)
+  const ui = await openStudio($, { full: true })
   await ui.press({ key: 'fam:cool' })
   expect(await ui.find({ key: 'apply-default' })).toBeUndefined()
   await ui.unmount()
@@ -555,7 +559,7 @@ test('after Surprise me, pressing the theme before it applies that theme again',
   const { stored, seen } = world(on)
   const painted = () => (seen.at(-1)?.args?.colors as { label?: string } | undefined)?.label
   await start($)
-  const ui = await openStudio($)
+  const ui = await openStudio($, { full: true })
   await ui.press({ key: 'over-apply:fjord' })
   expect(presetOf(stored)).toBe('fjord')
   expect(painted()).toBe('Fjord')

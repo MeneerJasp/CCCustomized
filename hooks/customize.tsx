@@ -96,15 +96,20 @@ async function openLayoutEditor($: EngineInterface): Promise<void> {
 
 type El = Record<string, any>
 
-/** The More row. A plain call: the engine keeps $ out of props. */
-export function moreRow($: EngineInterface, el: El, look: Look | null, isPending: boolean, blocks: Block[], isStripOn: boolean) {
+/** The rest of the ••• panel: `lead` first in its button row. A plain call: the engine keeps $ out of props. */
+export function moreRow($: EngineInterface, el: El, look: Look | null, blocks: Block[], isStripOn: boolean, lead: unknown) {
   const { Box, Text, Button, Select } = el
   const text = look?.style?.Text as Rule | undefined
   const font = (text?.fontFamily as string[] | undefined)?.[0] ?? 'default'
   const size = typeof text?.fontSize === 'number' ? String(text.fontSize) : 'default'
   return (
     <Box flexDirection="column" gap={1}>
-      <Text bold>More</Text>
+      <Box flexDirection="row" flexWrap="wrap" gap={1}>
+        {lead}
+        <Button key="edit-layout" label="Edit layout" onPress={() => openLayoutEditor($)} />
+        <Button key="strip-toggle" label={`Theme strip: ${isStripOn ? 'on' : 'off'}`} onPress={() => setStrip($, !isStripOn)} />
+        <Button key="reset" label="Reset look" plain dimColor onPress={() => resetLook($)} />
+      </Box>
       <Select
         key="font"
         label="Font"
@@ -119,12 +124,6 @@ export function moreRow($: EngineInterface, el: El, look: Look | null, isPending
         options={[{ label: "The app's own", value: 'default' }, ...SIZES.map(s => ({ label: `${s} pt`, value: s }))]}
         onSelect={(value: string) => pick($, l => withSize(l, value === 'default' ? null : Number(value)))}
       />
-      <Box flexDirection="row" flexWrap="wrap" gap={1}>
-        {isPending && <Button key="apply-now" label="Apply now" variant="primary" onPress={() => applyNow($)} />}
-        <Button key="edit-layout" label="Edit layout" onPress={() => openLayoutEditor($)} />
-        <Button key="reset" label="Reset look" onPress={() => resetLook($)} />
-        <Button key="strip-toggle" label={`Theme strip: ${isStripOn ? 'on' : 'off'}`} onPress={() => setStrip($, !isStripOn)} />
-      </Box>
       {blocks.length > 0 && <Text dimColor>Blocks</Text>}
       {blocks.map(b => (
         <Box key={`row-${b.id}`} flexDirection="row" gap={1}>
