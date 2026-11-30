@@ -620,13 +620,25 @@ function smoothAcross(cell: vec2): number {
   return pulled(planeAt(cell), planeAt(vec2(sides.xy)) - planeAt(vec2(sides.zw)), k, cell)
 }
 
-/** And then down: the planes as they are added. */
-const detail: Buffer = buffer({ size: [DW, HT], float: 16, filter: 'linear', once: true }, p => {
+/**
+ * And then down: the planes as they are added, -1 to 1 kept as 0 to 1 in two bytes, the coarse (r) and what it
+ * misses (g), so a bilinear read of both is still exact (see `added`). Half the memory of 16-bit floats: it lets
+ * the app draw the photo at a 1.2x window's full resolution instead of stretching it from 0.88 of it.
+ */
+const detail: Buffer = buffer({ size: [DW, HT], filter: 'linear', once: true }, p => {
   const y = HT - 1 - p.cell.y
   const k = y - over(y, 8) * 8
   const sides = seamSides(p.cell, k, vec2(0, -1))
-  return vec4(pulled(smoothAcross(p.cell), smoothAcross(vec2(sides.xy)) - smoothAcross(vec2(sides.zw)), k, p.cell), 0, 0, 1)
+  const v = pulled(smoothAcross(p.cell), smoothAcross(vec2(sides.xy)) - smoothAcross(vec2(sides.zw)), k, p.cell)
+  const x = clamp(v * 0.5 + 0.5, 0, 1)
+  const hi = floor(x * 255) / 255
+  return vec4(hi, (x - hi) * 255, 0, 1)
 })
+
+/** A read of `detail` (r and g, or a weighted sum of reads whose weights add to 1) back to -1 to 1. */
+function added(t: vec2): number {
+  return (t.x + t.y / 255) * 2 - 1
+}
 
 /**
  * The cells' colours, each averaged with the cells around it (5 x 5) of nearly the same colour, keeping its own
@@ -698,19 +710,20 @@ const photo: Buffer = buffer({ once: true }, p => {
   a = vec2(t1 - 1)
   b = vec2(t1 + w2 / vec2(w.zw))
   c = vec2(t1 + 2)
-  let e = detail.sample(brightAt(vec2(a.x, a.y))).r * (w.x * w.y)
-  e = e + detail.sample(brightAt(vec2(b.x, a.y))).r * (w.z * w.y)
-  e = e + detail.sample(brightAt(vec2(c.x, a.y))).r * (w3.x * w.y)
-  e = e + detail.sample(brightAt(vec2(a.x, b.y))).r * (w.x * w.w)
-  e = e + detail.sample(brightAt(vec2(b.x, b.y))).r * (w.z * w.w)
-  e = e + detail.sample(brightAt(vec2(c.x, b.y))).r * (w3.x * w.w)
-  e = e + detail.sample(brightAt(vec2(a.x, c.y))).r * (w.x * w3.y)
-  e = e + detail.sample(brightAt(vec2(b.x, c.y))).r * (w.z * w3.y)
-  e = e + detail.sample(brightAt(vec2(c.x, c.y))).r * (w3.x * w3.y)
+  let sum = vec2(detail.sample(brightAt(vec2(a.x, a.y))).rg * (w.x * w.y))
+  sum = vec2(sum + detail.sample(brightAt(vec2(b.x, a.y))).rg * (w.z * w.y))
+  sum = vec2(sum + detail.sample(brightAt(vec2(c.x, a.y))).rg * (w3.x * w.y))
+  sum = vec2(sum + detail.sample(brightAt(vec2(a.x, b.y))).rg * (w.x * w.w))
+  sum = vec2(sum + detail.sample(brightAt(vec2(b.x, b.y))).rg * (w.z * w.w))
+  sum = vec2(sum + detail.sample(brightAt(vec2(c.x, b.y))).rg * (w3.x * w.w))
+  sum = vec2(sum + detail.sample(brightAt(vec2(a.x, c.y))).rg * (w.x * w3.y))
+  sum = vec2(sum + detail.sample(brightAt(vec2(b.x, c.y))).rg * (w.z * w3.y))
+  sum = vec2(sum + detail.sample(brightAt(vec2(c.x, c.y))).rg * (w3.x * w3.y))
+  const e = added(sum)
   // The colour's, on its grid of two texels a cell, kept inside each plane.
   const k = clamp(vec2(at * FC), vec2(0.5), vec2(CW - 0.5, CH - 0.5))
-  const blue = detail.sample(vec2(k.x / DW, k.y / HT)).r
-  const red = detail.sample(vec2((k.x + CW) / DW, k.y / HT)).r
+  const blue = added(vec2(detail.sample(vec2(k.x / DW, k.y / HT)).rg))
+  const red = added(vec2(detail.sample(vec2((k.x + CW) / DW, k.y / HT)).rg))
   return vec4(clamp(vec3(s + vec3(e + red, e - (0.2126 * red + 0.0722 * blue) / 0.7152, e + blue)), vec3(0), vec3(1)), 1)
 })
 
