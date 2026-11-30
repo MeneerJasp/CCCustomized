@@ -81,6 +81,13 @@ const NBITS = NBYTES * 8
 /** A dot counts as there from this much of full colour (measured down to 1440 x 810, each height found: a dot gives 0.30 or more, a gap 0.16 or less). */
 const ON = 0.22
 /**
+ * More rows than this failing their check means the drawing's picture is too small to read: the app starts a shader
+ * at a lower resolution than it settles at (0.78 pixels a point measured, against 1.05 a second later) and lowers it
+ * when frames run late, and below about 1.7 pixels between dots the font's hinting runs them together. A photo softer
+ * everywhere for that moment beats one with soft stripes through it, so then no row adds its detail.
+ */
+const LOST = 16
+/**
  * Stars, which the converter takes out of the photo and the shader draws back sharp: their count is in the head (11
  * bits). They sit at the end of the bytes in order along the rows of the stars' grid, the first star last, 28 bits
  * each: x in quarter texels (12), where in its row in quarter texels (2), its colour (r, g and b, 4 bits each, a level
@@ -300,7 +307,7 @@ function fineAt(pos: number): number {
  * The code tables' look-up: for table t (0 the brightness's, rows 0 to 63; 1 the colour's, rows 64 up) and the 12
  * bits i that start a code (64 across), the symbol (x) and the code's length (y), 0 where no code starts so. And in
  * every texel (z): 1 when every segment of the head and the tables read back and the layout is this one, else 0: no
- * detail at all without them.
+ * detail at all without them. In texel 0 (w): 0 when more than LOST rows failed their check, else 1.
  */
 const lut: Buffer = buffer({ size: [64, 128], float: 32, filter: 'nearest', once: true }, p => {
   const t = step(63.5, p.cell.y)
@@ -327,7 +334,18 @@ const lut: Buffer = buffer({ size: [64, 128], float: 32, filter: 'nearest', once
   let all = 1 - step(0.5, abs(bitsAt(40, 8) - FORMAT))
   // The head sits in the first (short) rows of the red layer.
   for (let s = 0; s < 8; s++) all = all * mix(1, good.at(vec2(s, 0)).r, step(s * SDATA * 8 + 0.5, end))
-  return vec4(sym, len, all, 1)
+  // Counted in texel 0 alone, the one read.
+  let fine = 1
+  if (p.cell.x + p.cell.y < 0.5) {
+    let bad = 0
+    for (let a = 0; a < 5; a++) {
+      for (let b = 0; b < 64; b++) {
+        if (a * 64 + b < SEGS) bad = bad + 1 - good.at(vec2(a * 64 + b, 0)).r
+      }
+    }
+    fine = step(bad, LOST + 0.5)
+  }
+  return vec4(sym, len, all, fine)
 })
 
 /** 1 when the head read back (see lut), else 0. */
@@ -443,17 +461,33 @@ function lane4(t: vec4, l: number): number {
   return dot(t, vec4(1 - step(0.5, l), step(0.5, l) - step(1.5, l), step(1.5, l) - step(2.5, l), step(2.5, l)))
 }
 
-/** Where each block's codes start (x): row of blocks `line` up, block across; the blocks before it walked over. */
-const starts: Buffer = buffer({ size: [BW, LINES], float: 32, filter: 'nearest', once: true }, p => {
+/** Where the block whose codes start at bit `at` ends: where the next block's start. */
+function nextBlock(at: number): number {
+  const q = over(at, 4)
+  return lane4(ends.at(vec2(q - over(q, PW) * PW, over(q, PW))), at - q * 4)
+}
+
+/**
+ * Where every 16th block's codes start (x): row of blocks `line` up, 16 * x blocks across; the blocks before it walked
+ * over from the row's start. Walking each block from its row's start took 191 steps for the last: from these, 15.
+ */
+const anchors: Buffer = buffer({ size: [BW / 16, LINES], float: 32, filter: 'nearest', once: true }, p => {
   let at = bitsAt(STARTS + p.cell.y * START_BITS, START_BITS)
-  // up to 191 blocks before it, as 3 x 64: a loop runs at most 64 turns.
+  // up to 176 blocks before it, as 3 x 64: a loop runs at most 64 turns.
   for (let a = 0; a < 3; a++) {
     for (let b = 0; b < 64; b++) {
-      if (a * 64 + b + 0.5 < p.cell.x) {
-        const q = over(at, 4)
-        at = lane4(ends.at(vec2(q - over(q, PW) * PW, over(q, PW))), at - q * 4)
-      }
+      if (a * 64 + b + 0.5 < p.cell.x * 16) at = nextBlock(at)
     }
+  }
+  return vec4(at, 0, 0, 1)
+})
+
+/** Where each block's codes start (x): row of blocks `line` up, block across; walked on from the anchor before it. */
+const starts: Buffer = buffer({ size: [BW, LINES], float: 32, filter: 'nearest', once: true }, p => {
+  const from = over(p.cell.x, 16)
+  let at = anchors.at(vec2(from, p.cell.y)).x
+  for (let b = 0; b < 15; b++) {
+    if (from * 16 + b + 0.5 < p.cell.x) at = nextBlock(at)
   }
   return vec4(at, 0, 0, 1)
 })
@@ -482,7 +516,9 @@ const coef: Buffer = buffer({ size: [16 * HALF, 2 * LINES], float: 16, filter: '
   const chroma = step(BH - 0.5, line)
   let out = vec4(0)
   if (bx < mix(BW, CBW, chroma) - 0.5) {
-    const q = (mix(bitsAt(0, 16), bitsAt(16, 16), chroma) / 256) * trusted()
+    // No detail at all where the head did not read back (z) or too many rows did not (w).
+    const head = lut.at(vec2(0))
+    const q = (mix(bitsAt(0, 16), bitsAt(16, 16), chroma) / 256) * head.z * head.w
     let w = lift(starts.at(vec2(bx, line)).x, k)
     out.x = levelOf(w, k, q)
     w = onTo(w, k + 1)
@@ -814,6 +850,7 @@ export default shader({
     jump4,
     jump16,
     ends,
+    anchors,
     starts,
     coef,
     across,

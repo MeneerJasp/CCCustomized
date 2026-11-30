@@ -98,6 +98,8 @@ const DATA = Math.floor(VW / (ADV * EM)) - 3, SDATA = Math.floor((VW * (1 - PF) 
 // A dot counts as there from this much of full colour (measured down to 1440 x 810: a dot gives 0.30 or more, a gap
 // 0.16 or less, once each height is found).
 const ON = 0.22
+// More rows than this failing their check: the picture was read too small, so no row adds its detail (see the shader).
+const LOST = 16
 // The rows of each layer (red, green, blue) from the top, SEGS of them in all.
 const LAYER = SHORT * SDATA + (ROWS - SHORT) * DATA, SEGS = 3 * ROWS, NBYTES = 3 * LAYER
 /** Row s's first byte, its count of bytes, and the row byte p is in. */
@@ -570,7 +572,8 @@ function decode(bytes, good) {
   let trusted = bits(40, 8) === FORMAT
   for (let s = 0; trusted && rowStart(s) * 8 < tablesEnd(); s++) trusted = good[s]
   if (!trusted) return null
-  const qy = bits(0, 16) / 256, qc = bits(16, 16) / 256
+  const keep = good.filter(g => !g).length > LOST ? 0 : 1
+  const qy = bits(0, 16) / 256 * keep, qc = bits(16, 16) / 256 * keep
   // the look-up: lut[t][i] = symbol * 16 + length, for the 12 bits i
   const lut = [0, 1].map(t => {
     let at = TABLES
