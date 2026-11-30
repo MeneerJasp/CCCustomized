@@ -186,3 +186,11 @@ test('a Live background in use shows a quality row, High by default; the choice 
   expect(await ui.find({ key: 'bg-quality:3' })).toBeUndefined()
   await ui.unmount()
 })
+
+test('your own backgrounds come right after No background and Add your own, never past Show all', async ($, on) => {
+  world(on, { myScenes: [{ id: 'my-1', name: 'Mine', svg: CUSTOM }] })
+  await start($)
+  const ui = await openBackgrounds($, { columns: 130 })
+  expect((await cardKeys(ui)).slice(0, 4)).toEqual(['bg:none', 'bg-add', 'bg:my-1', `bg:${BACKGROUNDS[0]!.id}`])
+  await ui.unmount()
+})

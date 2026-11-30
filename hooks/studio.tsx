@@ -424,7 +424,9 @@ export function registerStudio(on: On): void {
     // If the studio cannot be drawn, show why rather than an empty row.
     if (studioRowId(e.props.text) === null) return next(e)
     const { Box, Text } = $.ui.resolve(e) as El
-    const reason = next.error instanceof Error ? next.error.message : String(next.error)
+    // Read the message by name: an error from the engine's side fails `instanceof Error` and would show "[object Object]".
+    const message = (next.error as { message?: unknown } | null)?.message
+    const reason = typeof message === 'string' ? message : String(next.error)
     return (
       <Box flexDirection="column" borderStyle="round" paddingX={1}>
         <Text bold>Themes could not be drawn</Text>

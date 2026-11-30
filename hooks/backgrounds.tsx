@@ -124,15 +124,7 @@ export async function backgroundsView(
           },
         ]
       : []),
-    ...(group === 'mine' ? [] : BACKGROUNDS.filter(b => group === null || b.group === group)).map(b => ({
-      key: b.id,
-      press: `bg:${b.id}`,
-      name: b.name,
-      tag: groupName(b.group),
-      svg: b.svg,
-      alt: b.alt,
-      apply: () => applyBackdrop($, b.backdrop, b.name),
-    })),
+    // Your own come first, so they never hide past Show all.
     ...(group === null || group === 'mine' ? mine : []).map(m => ({
       key: m.id,
       press: `bg:${m.id}`,
@@ -142,6 +134,15 @@ export async function backgroundsView(
       alt: `${m.name}, a background of your own`,
       apply: () => applyBackdrop($, { scene: 'ccc-custom', name: m.name, svg: m.svg }, m.name),
       remove: () => removeMyScene($, m.id),
+    })),
+    ...(group === 'mine' ? [] : BACKGROUNDS.filter(b => group === null || b.group === group)).map(b => ({
+      key: b.id,
+      press: `bg:${b.id}`,
+      name: b.name,
+      tag: groupName(b.group),
+      svg: b.svg,
+      alt: b.alt,
+      apply: () => applyBackdrop($, b.backdrop, b.name),
     })),
   ]
   const canFold = group === null && cards.length > opts.across * FOLDED_ROWS
