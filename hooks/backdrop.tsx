@@ -13,9 +13,10 @@ const busyAtom = atom({ plugin: 'cccustomized', key: 'busy' } as const, 0)
 export const DEFAULT_QUALITY = 3
 
 /**
- * The gulls a converted photo's shader draws flying across it (shaders/photo.ts), from its root's data-flock: how
- * many, the middle and half height of their band (fractions of the photo's height from the top), the largest
- * wingspan (a fraction of its width) and their colour, as in data-flock="12 0.31 0.04 0.044 #050525". None without.
+ * The gulls a converted photo's shader draws flying across it (shaders/photo-flock.ts), from its root's data-flock: how
+ * many (16 at most), the middle and half height of their band (fractions of the photo's height from the top), the
+ * largest wingspan (a fraction of its width) and their colour, as in data-flock="15 0.31 0.045 0.044 #050525". None
+ * without.
  * The colour goes as 10 bits, red 3, green 4, blue 3: the app rounds a shader's value to about 1024 steps of its range.
  */
 export function flockOf(svg: string): { birds: number; flockY?: number; flockH?: number; flockW?: number; ink?: number } {
@@ -23,7 +24,7 @@ export function flockOf(svg: string): { birds: number; flockY?: number; flockH?:
   if (!m) return { birds: 0 }
   const rgb = parseInt(m[5] ?? '0', 16)
   const ink = (Math.round(((rgb >> 16) / 255) * 7) << 7) | (Math.round((((rgb >> 8) & 255) / 255) * 15) << 3) | Math.round(((rgb & 255) / 255) * 7)
-  return { birds: Math.min(12, Number(m[1])), flockY: Number(m[2]), flockH: Number(m[3]), flockW: Number(m[4]), ink }
+  return { birds: Math.min(16, Number(m[1])), flockY: Number(m[2]), flockH: Number(m[3]), flockW: Number(m[4]), ink }
 }
 
 /** The drawing with its motion taken out: Ultra low's still picture. */
@@ -77,8 +78,11 @@ export function registerBackdrop(on: On): void {
       if (scene === 'ccc-live-dots') return <Shader module="./shaders/dots.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-lilies') return <Shader module="./shaders/lilies.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-horizon') return <Shader module="./shaders/horizon.ts" values={values}>{picture}</Shader>
-      // A photo the converter (tools/photo-to-background.html) redrew is read back into a sharp photo, with its flock.
-      if (photo) return <Shader module="./shaders/photo.ts" values={{ ...values, ...flockOf(svg) }}>{picture}</Shader>
+      // A photo the converter (tools/photo-to-background.html) redrew is read back into a sharp photo; one with a flock
+      // by the shader that draws it too, which costs every pixel a little more.
+      const flock = photo ? flockOf(svg) : { birds: 0 }
+      if (flock.birds > 0) return <Shader module="./shaders/photo-flock.ts" values={{ ...values, ...flock }}>{picture}</Shader>
+      if (photo) return <Shader module="./shaders/photo.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-custom') return <Shader module="./shaders/custom.ts" values={values}>{picture}</Shader>
     }
     return picture
