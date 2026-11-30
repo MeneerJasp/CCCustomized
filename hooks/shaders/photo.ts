@@ -16,6 +16,10 @@ import type { Buffer } from 'claude-code/shader'
 // then sharpened as a photo editor would, as hard as the converter found matches the photo (no grain: it read as
 // noise). It covers the whole window. A row of Braille that did not read back (its check fails: a window under about
 // 1440 x 810, or no Segoe UI Symbol) adds nothing of its blocks; the photo stays, softer.
+// A drawing made for one window (1920 x 1040 pixels: the app maximised on a 1080p screen) carries its bytes as 7 px
+// Korean letters instead, 12 bits a letter, a third more of them (see GW). They read only once the scene is exactly
+// that size: the app starts a shader at its weak-GPU sharpness and raises it to the window's own within a second or
+// two (it stays down while the display sleeps), and until then such a photo shows from its cells.
 // Then it is brought to life: it sits a little deeper than the window and shifts with the pointer, the lower part
 // (nearer) more than the top (farther), as if seen through glass; a soft light follows the pointer (High up); a press
 // sends a ripple through it, gone within a second. While Claude works (busy) a breeze sways the lower part. Each frame

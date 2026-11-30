@@ -25,6 +25,14 @@
   (its block seams smoothed). The Braille is drawn in Segoe UI Symbol (Windows); without it, or in a window under
   about 1440 x 810, the rows don't read back and the photo shows from the cells alone, softer.
   Everywhere else (phones, previews) the photo shows alone, softly blurred, without the Braille.
+
+  Or, made for one window ("Made for" in the page), the bytes go as 7 px Korean letters (Malgun Gothic), 12 bits a
+  letter, on a whole-pixel grid of the window's 1920 x 1040 pixels (the app maximised on a 1080p screen, at any app
+  zoom or Windows scaling): 117,000 bytes instead of 89,673 (about +0.5 to +0.8 dB on screen, measured on a landscape
+  photo). Each layer's alphabet of 4096 letters is drawn first, sorted by a fingerprint of each letter's pixels, so
+  the shader finds a letter by binary search. Letters render differently between browsers, so the alphabet is picked
+  in this page's browser: make it in Chrome or Edge on the computer that shows it. At any other window size nothing
+  reads and the photo shows from its cells, softer.
   Runs entirely in this page: nothing is uploaded.
 -->
 <style>
@@ -54,11 +62,11 @@
 </style>
 <main>
   <h1>Photo to background</h1>
-  <p>Choose a photo for CCCustomized. It is redrawn as 128 × 72 coloured cells, small enough for the app's limit for a background drawing, with about 90 KB of detail packed in as text. In the desktop app the background reads both back into a sharp photo and brings it to life (this needs Windows' Segoe UI Symbol font, which draws the packed detail); on your phone it shows softly blurred, from the cells alone. Everything happens in this page: nothing is uploaded.</p>
+  <p>Choose a photo for CCCustomized. It is redrawn as 128 × 72 coloured cells, small enough for the app's limit for a background drawing, with about 90 KB of detail packed in as text (or 117 KB, made for one window size: see Made for). In the desktop app the background reads both back into a sharp photo and brings it to life (this needs Windows' Segoe UI Symbol font, which draws the packed detail); on your phone it shows softly blurred, from the cells alone. Everything happens in this page: nothing is uploaded.</p>
   <fieldset class="way">
     <legend>Made for</legend>
     <label><input type="radio" name="way" id="braille" checked> Any window: the detail as Braille (Segoe UI Symbol), read at any size from about 1440 × 810</label>
-    <label><input type="radio" name="way" id="glyphs"> A 1920 × 1080 screen with the app filling it: about 30% more detail, as Korean letters (Malgun Gothic). Make it in Chrome or Edge on the computer that shows it; at any other window size the photo shows softer, from its cells</label>
+    <label><input type="radio" name="way" id="glyphs"> The app maximised on a 1920 × 1080 screen (a window of 1920 × 1040 pixels): about 30% more detail, as Korean letters (Malgun Gothic). Make it in Chrome or Edge on the computer that shows it; at any other window size the photo shows softer, from its cells</label>
   </fieldset>
   <div class="pick">
     <label class="drop" id="drop" tabindex="0">Drop a photo here, or press to choose one
