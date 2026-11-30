@@ -725,7 +725,7 @@ const starGrid: Buffer = buffer({ size: [SW, SH], float: 16, filter: 'nearest', 
  * The photo sharpened (an unsharp mask a texel of the brightness wide), as an editor sharpens an enlargement: the
  * edges the detail carries read crisp instead of soft. Then the stars, each a small round glow drawn at the screen's
  * own sharpness, from the texels around (5 x 5: a star has faded to nothing two texels out). Once, so it costs nothing
- * a frame.
+ * a frame. Its alpha keeps the brightness's fine detail (less its neighbours', a half for none), for sharpAt.
  */
 const crisp: Buffer = buffer({ once: true }, p => {
   const t = vec2(vec2(cellPoints() / F) / size)
@@ -746,7 +746,8 @@ const crisp: Buffer = buffer({ once: true }, p => {
       light = vec3(light + vec3(r * r, g * g, b * b) * ((1 / 225) * exp(-dot(off, off) / (2 * s.w * s.w)) * step(0.5, id)))
     }
   }
-  return vec4(clamp(vec3(c * 1.4 - near * 0.1 + light), vec3(0), vec3(1)), 1)
+  const fine = dot(vec3(c - near * 0.25), vec3(0.2126, 0.7152, 0.0722))
+  return vec4(clamp(vec3(c * 1.4 - near * 0.1 + light), vec3(0), vec3(1)), clamp(fine + 0.5, 0, 1))
 })
 
 // xy: where the pointer is, eased, in points; z: how present it is, 0 to 1, eased in and out; w: how far the clouds
@@ -776,6 +777,19 @@ const press: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
   }
   return r
 })
+
+/**
+ * The finished photo at `uv`. The zoom and the pointer move it by a fraction of a texel, and a bilinear read softens
+ * it more the nearer that fraction is to a half: across the zoom the softening came and went every 30 pixels or so,
+ * as soft bands down and across the photo. What the read loses is about its fractions' f * (1 - f) of the brightness's
+ * fine detail, which crisp keeps in its alpha (measured: 1.5 to 2.2 dB, nearly what a Catmull-Rom read in five gets).
+ */
+function sharpAt(uv: vec2): vec3 {
+  const t = vec2(uv * crisp.size - 0.5)
+  const f = vec2(t - floor(t))
+  const c = vec4(crisp.sample(uv))
+  return vec3(clamp(vec3(c.rgb + (c.a - 0.5) * (f.x * (1 - f.x) + f.y * (1 - f.y))), vec3(0), vec3(1)))
+}
 
 function hash(p: vec2): number {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
@@ -830,7 +844,7 @@ export default shader({
       const wave = sin(edge * 0.05) * exp(-(edge * edge) / 2000) * exp(-r.z * 2.5) * (1 - smoothstep(0.8, 1.2, r.z)) * r.w
       push = vec2(push + vec2(normalize(vec2(away + 0.001))) * (wave * 12))
       const uv = vec2(vec2(u - 0.5) / ZOOM + 0.5 + push / size)
-      let c = vec3(crisp.sample(uv).rgb)
+      let c = sharpAt(uv)
       const lum = dot(c, vec3(0.2126, 0.7152, 0.0722))
       // Cloud shadows drifting over the land (Medium up), lightest on what is already bright.
       const drift = a.w
