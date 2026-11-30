@@ -47,24 +47,7 @@ export function plainPhoto(svg: string): string {
   const m = /<svg id="ccc-photo"[^>]*? viewBox="([^"]*)"[^>]*>([\s\S]*?)<\/svg>(?:<\/g>)?<svg id="ccc-data"/.exec(svg)
   if (!m) return svg
   const cells = (m[2] ?? '').replace('stdDeviation="0.3"', 'stdDeviation="0.6"')
-  // Its moving layer, if any, held still: moving over the cells, it would have them redrawn every frame (a card in
-  // /customize took most of a core).
-  const over = OVER.exec(svg)?.[0].replace(/^<svg[^>]*>/, tag => `${tag}<style>*{animation:none!important}</style>`) ?? ''
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${m[1]}" preserveAspectRatio="xMidYMid slice">${cells}${over}</svg>`
-}
-
-// A converted photo's moving layer (birds crossing it, say): its last child, one <svg id="ccc-over"> with no svg inside.
-const OVER = /<svg id="ccc-over"([^>]*)>([\s\S]*?)<\/svg>(?=<\/svg>\s*$)/
-
-/**
- * A converted photo without its moving layer, for its shader, and the layer as a drawing of its own ('' when it has
- * none), drawn over the shader. In the shader's drawing a moving layer would cover the packed detail and, changing
- * every frame, restart the photo's reading.
- */
-export function splitOver(svg: string): { photo: string; over: string } {
-  const m = OVER.exec(svg)
-  if (!m) return { photo: svg, over: '' }
-  return { photo: svg.slice(0, m.index) + svg.slice(m.index + m[0].length), over: `<svg xmlns="http://www.w3.org/2000/svg"${m[1]}>${m[2]}</svg>` }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${m[1]}" preserveAspectRatio="xMidYMid slice">${cells}</svg>`
 }
 
 /** Null when the svg may be a scene, else what to take out. */

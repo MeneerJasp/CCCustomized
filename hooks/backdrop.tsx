@@ -2,7 +2,7 @@ import { atom, read } from 'claude-code'
 import type { On } from 'claude-code'
 
 import type { Look } from '../types'
-import { isBraillePhoto, isPhoto, plainPhoto, SCENE_ALT, SCENES, splitOver } from './scenes'
+import { isBraillePhoto, isPhoto, plainPhoto, SCENE_ALT, SCENES } from './scenes'
 
 // The engine reads atoms from a const in the file that uses them, so each file declares its own (same ref and shape).
 const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as Look | null, { shape: 'look-1' })
@@ -40,8 +40,6 @@ export function registerBackdrop(on: On): void {
     // converted before the detail was drawn as Braille shows that way too: the shader can't read it.
     const converted = scene === 'ccc-custom' && isPhoto(svg)
     const photo = converted && e.surface === 'desktop' && q >= 2 && isBraillePhoto(svg)
-    let over = ''
-    if (photo) ({ photo: svg, over } = splitOver(svg))
     if (converted && !photo) svg = plainPhoto(svg)
     const picture = <Svg source={isLive && q === 0 ? still(svg) : svg} alt={SCENE_ALT[scene] ?? 'A background'} />
     // A live background plays its shader on the desktop. The engine reads each file off the element itself, so
@@ -66,18 +64,7 @@ export function registerBackdrop(on: On): void {
       if (scene === 'ccc-live-lilies') return <Shader module="./shaders/lilies.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-horizon') return <Shader module="./shaders/horizon.ts" values={values}>{picture}</Shader>
       // A photo the converter (tools/photo-to-background.html) redrew is read back into a sharp photo.
-      // Its moving layer, if it has one, plays over it as a drawing of its own.
-      if (photo) {
-        const shader = <Shader module="./shaders/photo.ts" values={values}>{picture}</Shader>
-        if (over === '') return shader
-        const { Box } = $.ui.resolve(e)
-        return (
-          <Box>
-            {shader}
-            <Svg source={over} alt="Moving shapes over the photo" />
-          </Box>
-        )
-      }
+      if (photo) return <Shader module="./shaders/photo.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-custom') return <Shader module="./shaders/custom.ts" values={values}>{picture}</Shader>
     }
     return picture
