@@ -282,11 +282,14 @@ export function registerStudio(on: On): void {
           {canDraw && cover(el, item.key, apply)}
           {picture(el, canDraw, item.colors, ref === null ? 'App default preview' : `${item.name} theme preview`)}
           <Box flexDirection="row" justifyContent="space-between">
-            <Button key={ref === null ? 'apply-default' : `apply:${item.key}`} plain onPress={apply}>
-              {isApplied ? <Text color={accent}>✓ </Text> : ''}
-              <Text bold={isApplied}>{item.name}</Text>
-              {tag !== '' ? <Text dimColor> {tag}</Text> : ''}
-            </Button>
+            {/* The tag sits beside the button: the desktop draws a button's text in one colour, so dim needs its own Text. */}
+            <Box flexDirection="row" gap={1}>
+              <Button key={ref === null ? 'apply-default' : `apply:${item.key}`} plain onPress={apply}>
+                {isApplied ? '✓ ' : ''}
+                {item.name}
+              </Button>
+              {tag !== '' && <Text dimColor>{tag}</Text>}
+            </Box>
             <Box key={`tools:${item.key}`} flexDirection="row" gap={1} position="relative">
               {item.family === 'mine' && item.canFavourite && (
                 <Button key={`mine-rm:${item.key}`} label="Remove" plain onPress={() => removeMine($, item.key)} />
@@ -317,7 +320,7 @@ export function registerStudio(on: On): void {
             ))}
           </Box>
           {!bg && (
-            <Box width="40%">
+            <Box width="40%" flexDirection="row" justifyContent="flex-end">
               <Input key="search" placeholder="Search themes" value={query} onInput={(v: string) => setQuery($, v)} onSubmit={(v: string) => setQuery($, v)} />
             </Box>
           )}
@@ -346,10 +349,12 @@ export function registerStudio(on: On): void {
         </Box>
         {open.filter && (
           <Box key="filter" flexDirection="row" flexWrap="wrap" gap={1} borderStyle="round" borderDimColor paddingX={1}>
+            {/* The dot is its own Text: inside a button the desktop would draw it in the button's colour. */}
             {FAMILIES.map(f => (
-              <Button key={`fam:${f}`} label={FAMILY_NAMES[f]} {...chip(family === f)} onPress={() => setFamily($, f)}>
-                <Text color={FAMILY_DOTS[f]}>●</Text> {FAMILY_NAMES[f]}
-              </Button>
+              <Box key={`family:${f}`} flexDirection="row" alignItems="center">
+                <Text color={FAMILY_DOTS[f]}>●</Text>
+                <Button key={`fam:${f}`} label={FAMILY_NAMES[f]} {...chip(family === f)} onPress={() => setFamily($, f)} />
+              </Box>
             ))}
           </Box>
         )}
@@ -378,9 +383,13 @@ export function registerStudio(on: On): void {
           </Box>
           <Box flexDirection="row" gap={1} alignItems="center">
             {isPending && <Button key="apply-now" label="Apply now" variant="primary" onPress={() => applyNow($)} />}
-            <Button key="section:more" label="More options" plain {...(open.more ? {} : { dimColor: true })} onPress={() => toggleSection($, id, 'more')}>
-              •••
-            </Button>
+            <Button
+              key="section:more"
+              label={`More ${open.more ? '▴' : '▾'}`}
+              plain
+              {...(open.more ? {} : { dimColor: true })}
+              onPress={() => toggleSection($, id, 'more')}
+            />
             <Button key="undo" label="Undo" onPress={() => undoLook($)} />
             <Button key="done" label="Done" variant="primary" onPress={() => foldStudio($)} />
           </Box>

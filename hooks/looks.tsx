@@ -71,10 +71,13 @@ export async function looksView(
       >
         {opts.canDraw && cover(el, `look-${c.id}`, () => applyLookCard($, c))}
         {opts.canDraw && svg !== undefined && <Svg source={svg} alt={`${c.name}: ${c.tag}`} />}
-        <Button key={`look:${c.id}`} plain onPress={() => applyLookCard($, c)}>
-          {isOn ? '✓ ' : ''}
-          <Text bold>{c.name}</Text> <Text dimColor>{tag}</Text>
-        </Button>
+        <Box flexDirection="row" gap={1}>
+          <Button key={`look:${c.id}`} plain onPress={() => applyLookCard($, c)}>
+            {isOn ? '✓ ' : ''}
+            {c.name}
+          </Button>
+          {tag !== '' && <Text dimColor>{tag}</Text>}
+        </Box>
       </Box>
     )
   }

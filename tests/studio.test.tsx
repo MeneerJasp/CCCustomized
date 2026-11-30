@@ -408,7 +408,7 @@ test('a dark-only theme says so on its card', async ($, on) => {
   world(on)
   await start($)
   const ui = await openStudio($, { full: true })
-  expect((await ui.find({ key: 'apply:phosphor' }))?.text).toContain('dark only')
+  expect((await ui.find({ key: 'card:phosphor' }))?.text).toContain('dark only')
   await ui.unmount()
 })
 
@@ -479,7 +479,7 @@ test('each family chip carries its colour dot', async ($, on) => {
   world(on)
   await start($)
   const ui = await openStudio($, { full: true })
-  for (const key of ['fam:warm', 'fam:cool', 'fam:pastel']) expect({ key, dot: (await ui.find({ key }))?.text.includes('●') }).toEqual({ key, dot: true })
+  for (const key of ['family:warm', 'family:cool', 'family:pastel']) expect({ key, dot: (await ui.find({ key }))?.text.includes('●') }).toEqual({ key, dot: true })
   await ui.unmount()
 })
 

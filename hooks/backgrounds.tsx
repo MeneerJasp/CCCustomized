@@ -167,10 +167,13 @@ export async function backgroundsView(
         {opts.canDraw && cover(el, `bg-${c.key}`, c.apply)}
         {opts.canDraw && <Svg source={c.svg} alt={c.alt} />}
         <Box flexDirection="row" justifyContent="space-between">
-          <Button key={c.press} plain onPress={c.apply}>
-            {isOn ? '✓ ' : ''}
-            <Text bold>{c.name}</Text> <Text dimColor>{tag}</Text>
-          </Button>
+          <Box flexDirection="row" gap={1}>
+            <Button key={c.press} plain onPress={c.apply}>
+              {isOn ? '✓ ' : ''}
+              {c.name}
+            </Button>
+            {tag !== '' && <Text dimColor>{tag}</Text>}
+          </Box>
           {c.remove && (
             <Box key={`tools:bg-${c.key}`} position="relative">
               <Button key={`bg-rm:${c.key}`} label="Remove" plain onPress={c.remove} />

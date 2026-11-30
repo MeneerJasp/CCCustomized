@@ -36,7 +36,9 @@ export function previewSvg(colors: LookColors): string {
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90" preserveAspectRatio="xMidYMid slice">` +
     lightRules +
-    shape('page', 'width="160" height="90" rx="6"') +
+    // Every shape clipped to the rounded page, so the sidebar cannot square off its left corners.
+    `<defs><clipPath id="round-${key}"><rect width="160" height="90" rx="6"/></clipPath></defs><g clip-path="url(#round-${key})">` +
+    shape('page', 'width="160" height="90"') +
     // sidebar: a session list with the current one marked in the accent
     shape('side', 'width="40" height="90"') +
     `<rect x="6" y="10" width="26" height="5" rx="2.5" fill="${accent}" fill-opacity="0.45"/>` +
@@ -56,7 +58,7 @@ export function previewSvg(colors: LookColors): string {
     shape('soft', 'x="54" y="60" width="44" height="3" rx="1.5"') +
     // an accent button
     `<rect x="48" y="75" width="30" height="9" rx="4.5" fill="${accent}"/>` +
-    `</svg>`
+    `</g></svg>`
   )
 }
 
