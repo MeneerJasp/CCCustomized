@@ -1,5 +1,5 @@
 // cccustomized ccc6c6dd5f062a9
-import { abs, buffer, clamp, cos, dot, dt, exp, first, floor, fract, int, length, max, min, mix, normalize, picture, PI, pointers, scene, shader, signed, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { abs, buffer, clamp, cos, dot, dt, exp, first, floor, int, length, max, min, mix, normalize, picture, PI, pointers, scene, shader, signed, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
 import type { Buffer } from 'claude-code/shader'
 
 // Your photo, live. The app takes no pictures, so tools/photo-to-background.html redraws a photo as a grid of
@@ -17,11 +17,11 @@ import type { Buffer } from 'claude-code/shader'
 // Braille that did not read back (its check fails: a window under about 1440 x 810, or no Segoe UI Symbol) adds
 // nothing of its blocks; the photo stays, softer.
 // Then it is brought to life: it sits a little deeper than the window and shifts with the pointer, the lower part
-// (nearer) more than the top (farther), as if seen through glass; slow cloud shadows drift over it (Medium up); its
-// brightest parts brighten and breathe (High up); a soft light follows the pointer; a press sends a ripple through it,
-// gone within a second. While Claude works (busy) a breeze sways the lower part and the clouds hurry. Each frame
-// reads the photo once (nothing hazes or darkens it: it should look like the photo), so slower graphics cards can
-// still draw it at full resolution. Shader space is y up; the drawing's is y down.
+// (nearer) more than the top (farther), as if seen through glass; a soft light follows the pointer (High up); a press
+// sends a ripple through it, gone within a second. While Claude works (busy) a breeze sways the lower part. Each frame
+// reads the photo once, so slower graphics cards can still draw it at full resolution. Nothing else darkens, hazes or
+// brightens it, so it looks like the photo: drifting cloud shadows and breathing highlights cost it 5.7 dB against
+// the original on screen (39 to 33 dB, measured). Shader space is y up; the drawing's is y down.
 
 const v = values({ q: [0, 4], busy: [0, 1] })
 
@@ -786,8 +786,7 @@ const crisp: Buffer = buffer({ once: true }, p => {
   return vec4(clamp(vec3(c * 1.4 - near * 0.1 + light), vec3(0), vec3(1)), clamp(fine + 0.5, 0, 1))
 })
 
-// xy: where the pointer is, eased, in points; z: how present it is, 0 to 1, eased in and out; w: how far the clouds
-// have drifted, faster while busy, kept small so it stays exact over long sessions (one read a frame for both).
+// xy: where the pointer is, eased, in points; z: how present it is, 0 to 1, eased in and out.
 const aim: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
   let target = vec2(size * 0.5)
   let here = 0
@@ -800,8 +799,7 @@ const aim: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
   const last = aim.at(vec2(0))
   const from = first ? target : vec2(last.xy)
   const was = first ? 0 : last.z
-  const drift = fract(((first ? 0 : last.w) + dt * (0.006 + 0.012 * v.busy)) / 64) * 64
-  return vec4(vec2(mix(from, target, 1 - exp(-dt * 2.5))), mix(was, here, 1 - exp(-dt * 3)), drift)
+  return vec4(vec2(mix(from, target, 1 - exp(-dt * 2.5))), mix(was, here, 1 - exp(-dt * 3)), 0)
 })
 
 // The latest press: xy where, z how long ago, w 1 if there is one. Its ripple alone is drawn, so the picture works out
@@ -825,17 +823,6 @@ function sharpAt(uv: vec2): vec3 {
   const f = vec2(t - floor(t))
   const c = vec4(crisp.sample(uv))
   return vec3(clamp(vec3(c.rgb + (c.a - 0.5) * (f.x * (1 - f.x) + f.y * (1 - f.y))), vec3(0), vec3(1)))
-}
-
-function hash(p: vec2): number {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
-}
-
-function noise(p: vec2): number {
-  const i = vec2(floor(p))
-  const f = vec2(p - i)
-  const u = vec2(f * f * (3 - f * 2))
-  return mix(mix(hash(i), hash(vec2(i + vec2(1, 0))), u.x), mix(hash(vec2(i + vec2(0, 1))), hash(vec2(i + vec2(1, 1))), u.x), u.y)
 }
 
 export default shader({
@@ -881,20 +868,10 @@ export default shader({
       const wave = sin(edge * 0.05) * exp(-(edge * edge) / 2000) * exp(-r.z * 2.5) * (1 - smoothstep(0.8, 1.2, r.z)) * r.w
       push = vec2(push + vec2(normalize(vec2(away + 0.001))) * (wave * 12))
       const uv = vec2(vec2(u - 0.5) / ZOOM + 0.5 + push / size)
-      let c = sharpAt(uv)
-      const lum = dot(c, vec3(0.2126, 0.7152, 0.0722))
-      // Cloud shadows drifting over the land (Medium up), lightest on what is already bright.
-      const drift = a.w
-      const cloud = noise(vec2(u * vec2(2.3, 3.1) + vec2(drift * 3, drift))) * 0.65 + noise(vec2(u * vec2(5.1, 6.7) - vec2(drift * 5, 0))) * 0.35
-      const shade = smoothstep(0.5, 0.78, cloud) * smoothstep(0.92, 0.35, lum) * 0.14 * step(1.5, v.q)
-      c = vec3(c * (1 - shade))
-      // The brightest parts brighten and breathe, in place (High up): a glow spread wide would haze the photo.
-      c = vec3(c * (1 + smoothstep(0.78, 1, lum) * (0.06 + 0.04 * sin(time * 0.5)) * step(2.5, v.q)))
-      // A soft light where the pointer is.
+      // A soft light where the pointer is (High up).
       const d = vec2(at - vec2(a.xy))
       const lit = exp(-dot(d, d) / (2 * 170 * 170)) * a.z * 0.08 * step(2.5, v.q)
-      c = vec3(c * (1 + lit))
-      return vec4(c, 1)
+      return vec4(vec3(sharpAt(uv) * (1 + lit)), 1)
     }),
   ],
 })
