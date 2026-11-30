@@ -116,10 +116,10 @@ const STAR_BITS = 28, MAX_STARS = 2047, ROW_STARS = 15, END = NBYTES * 8
 const FORMAT = 0xaa
 // Rows of blocks in the order they are packed: the brightness's (BH of BW blocks), the blue's, the red's (CBH of CBW).
 const LINES = BH + 2 * CBH
-// The head, in bits: the brightness's step and the colour's (16 bits each, in 256ths of a level), 8 spare, the mark
-// (8), the star count (11), 5 spare, where each row of blocks starts (20 bits each), then the two code tables
+// The head, in bits: the brightness's step and the colour's (16 bits each, in 256ths of a level), the sharpening
+// (8, see sharpening; 0 in drawings made before it), the mark (8), the star count (11), 5 spare, where each row of blocks starts (20 bits each), then the two code tables
 // (brightness, colour): how many codes of each length 1 to 12 (8 bits each), then their symbols in code order (8 each).
-const STAR_COUNT = 48, START_BITS = 20, STARTS = 64, TABLES = STARTS + LINES * START_BITS, MAXLEN = 12
+const SHARP = 32, STAR_COUNT = 48, START_BITS = 20, STARTS = 64, TABLES = STARTS + LINES * START_BITS, MAXLEN = 12
 /** The bits n stars take at the end, with the rows' counts. */
 const starBits = n => n * STAR_BITS + SH * 4
 // Fits the look's svg limit (131,072) with room for the name.
@@ -446,13 +446,13 @@ function fitCodes(cy, cb, cr, bits, share = 0.16) {
   return { ...all, qc: colour.qc, lb: colour.lb, lr: colour.lr }
 }
 /** Everything as bytes, most significant bit first: the head, the tables, the codes line by line, the stars at the end. */
-function pack(code, stars) {
+function pack(code, stars, sharp) {
   const out = new Uint8Array(NBYTES)
   let pos = 0
   const put = (v, n) => { for (let i = n - 1; i >= 0; i--) { if ((v >> i) & 1) out[pos >> 3] |= 128 >> (pos & 7); pos++ } }
   put(Math.round(code.qy * 256), 16)
   put(Math.round(code.qc * 256), 16)
-  pos = 40
+  put(sharp, 8)
   put(FORMAT, 8)
   put(stars.length, 11)
   pos = TABLES
@@ -765,6 +765,46 @@ async function verify(svg, code, stars) {
   return notes
 }
 
+/**
+ * How hard the shader should sharpen this photo, in 128ths (1 to 255). The shader sharpens the finished photo by an
+ * unsharp mask a brightness texel wide (crisp in photo.ts: c + k (c - the mean of its four neighbours)), then draws it
+ * ZOOM deeper than the window with a bilinear read that puts back the fine brightness the read loses (sharpAt), which
+ * sharpens too. The k that brings that drawn picture closest to the photo, by least squares over a 1920 x 1040 window,
+ * differs by photo: measured 0.4 for a landscape photo and about 0.05 for a space photo, 0.42 dB better there than 0.4.
+ * (Fitted without the read it came out 0.74 for the landscape photo, which measured 0.12 dB worse on screen.)
+ * Drawings made before it hold 0, which the shader reads as 0.4.
+ */
+function sharpening(img, cells, d, stars) {
+  const w = 1920, h = 1080, t = w / DW, ZOOM = 1.035, ref = shrink(img, w, h, 2), c = compose(cells, d, w, h, stars)
+  const at = (f, n, x, y, k) => {
+    x = Math.max(0, Math.min(w - 1.001, x)); y = Math.max(0, Math.min(h - 1.001, y))
+    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j
+    return (f[(j * w + i) * n + k] * (1 - fx) + f[(j * w + i + 1) * n + k] * fx) * (1 - fy) + (f[((j + 1) * w + i) * n + k] * (1 - fx) + f[((j + 1) * w + i + 1) * n + k] * fx) * fy
+  }
+  // Each point's four neighbours' mean, and the brightness's fine detail (what crisp keeps in its alpha).
+  const near = new Float32Array(w * h * 3), fine = new Float32Array(w * h)
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let l = 0
+    for (let k = 0; k < 3; k++) {
+      const i = (y * w + x) * 3 + k
+      near[i] = (at(c, 3, x + t, y, k) + at(c, 3, x - t, y, k) + at(c, 3, x, y + t, k) + at(c, 3, x, y - t, k)) / 4
+      l += [0.2126, 0.7152, 0.0722][k] * (c[i] - near[i])
+    }
+    fine[y * w + x] = l
+  }
+  // The window's points as the picture reads them: what it draws is a + k b, so the best k is a least-squares fit.
+  let num = 0, den = 0
+  for (let Y = 0.5; Y < 1040; Y += 2) for (let X = 0.5; X < w; X += 2) {
+    const qx = (X - w / 2) / ZOOM + w / 2 - 0.5, qy = (Y - 520) / ZOOM + h / 2 - 0.5, fx = qx - Math.floor(qx), fy = qy - Math.floor(qy)
+    const back = at(fine, 1, qx, qy, 0) * (fx * (1 - fx) + fy * (1 - fy))
+    for (let k = 0; k < 3; k++) {
+      const here = at(c, 3, qx, qy, k), a = here + back, b = here - at(near, 3, qx, qy, k)
+      num += b * (at(ref, 3, qx, qy, k) - a); den += b * b
+    }
+  }
+  return Math.max(1, Math.min(255, Math.round((num / den) * 128)))
+}
+
 /** The background for a loaded <img>: `{ svg, plain, ref, rec, report }`. */
 async function photoToBackground(img, rule) {
   status('Finding the stars…'); await pause()
@@ -784,15 +824,17 @@ async function photoToBackground(img, rule) {
   for (let i = 0; i < CW * CH; i++) { const y1 = luma(fc, i), y0 = luma(nc, i); B[i] = fc[i * 3 + 2] - y1 - (nc[i * 3 + 2] - y0); Rd[i] = fc[i * 3] - y1 - (nc[i * 3] - y0) }
   status('Packing the detail…'); await pause()
   const code = fitCodes(fdct(R, DW, DH), fdct(B, CW, CH), fdct(Rd, CW, CH), END - starBits(stars.length))
-  const svg = assemble(best.cells, braille(pack(code, stars).bytes))
+  const d = { qy: code.qy, qc: code.qc, y: code.ly.map(v => v * code.qy), b: code.lb.map(v => v * code.qc), r: code.lr.map(v => v * code.qc) }
+  status('Fitting the sharpening…'); await pause()
+  const sharp = sharpening(img, cells, d, stars)
+  const svg = assemble(best.cells, braille(pack(code, stars, sharp).bytes))
   if (svg.length > BUDGET) throw new Error('The drawing came out too long.')
   status('Checking the drawing reads back…'); await pause()
   const notes = await verify(svg, code, stars)
-  const d = { qy: code.qy, qc: code.qc, y: code.ly.map(v => v * code.qy), b: code.lb.map(v => v * code.qc), r: code.lr.map(v => v * code.qc) }
   const rec = compose(cells, d, RW, RH, stars)
   return {
     svg, plain: soft(best.cells), ref, rec,
-    report: `${best.k} colours, ${stars.length} stars and ${NBYTES.toLocaleString()} bytes of detail, ${svg.length.toLocaleString()} characters, ${psnr(ref, rec).toFixed(1)} dB from the photo (${psnr(ref, upsample(cells, W, H, RW, RH, 3)).toFixed(1)} dB without the detail); ${notes.join(', ')}`,
+    report: `${best.k} colours, ${stars.length} stars and ${NBYTES.toLocaleString()} bytes of detail, ${svg.length.toLocaleString()} characters, ${psnr(ref, rec).toFixed(1)} dB from the photo (${psnr(ref, upsample(cells, W, H, RW, RH, 3)).toFixed(1)} dB without the detail), sharpened ${(sharp / 128).toFixed(2)}; ${notes.join(', ')}`,
   }
 }
 

@@ -13,9 +13,9 @@ import type { Buffer } from 'claude-code/shader'
 // there, and those reads are chained to jump 4 and 16 codes at a time: any cosine is then a few jumps from its block's
 // start, and any block's start a walk of jumps along its row. The cells are smoothed into a photo again (Catmull-Rom,
 // the way photo editors enlarge), the cosines turned back into detail, their block seams smoothed, and both added,
-// then sharpened a little as a photo editor would (no grain: it read as noise). It covers the whole window. A row of
-// Braille that did not read back (its check fails: a window under about 1440 x 810, or no Segoe UI Symbol) adds
-// nothing of its blocks; the photo stays, softer.
+// then sharpened as a photo editor would, as hard as the converter found matches the photo (no grain: it read as
+// noise). It covers the whole window. A row of Braille that did not read back (its check fails: a window under about
+// 1440 x 810, or no Segoe UI Symbol) adds nothing of its blocks; the photo stays, softer.
 // Then it is brought to life: it sits a little deeper than the window and shifts with the pointer, the lower part
 // (nearer) more than the top (farther), as if seen through glass; a soft light follows the pointer (High up); a press
 // sends a ripple through it, gone within a second. While Claude works (busy) a breeze sways the lower part. Each frame
@@ -104,11 +104,12 @@ const FORMAT = 170
 /** Rows of blocks in the order packed: the brightness's (BH of BW blocks), the blue's, the red's (CBH of CBW). */
 const LINES = BH + 2 * CBH
 /**
- * Bit offsets in the head: the brightness's step and the colour's (16 bits each, in 256ths), 8 spare, the mark (8),
- * the star count (11), 5 spare, where each row of blocks starts (20 bits each), then the two code tables (brightness,
- * colour): how many codes of each length 1 to 12 (8 bits each), then their symbols (run * 16 + size) in code order (8
- * bits each).
+ * Bit offsets in the head: the brightness's step and the colour's (16 bits each, in 256ths), the sharpening (8, in
+ * 128ths: see crisp), the mark (8), the star count (11), 5 spare, where each row of blocks starts (20 bits each), then
+ * the two code tables (brightness, colour): how many codes of each length 1 to 12 (8 bits each), then their symbols
+ * (run * 16 + size) in code order (8 bits each).
  */
+const SHARP = 32
 const STAR_COUNT = 48
 const START_BITS = 20
 const STARTS = 64
@@ -772,9 +773,11 @@ const starGrid: Buffer = buffer({ size: [SW, SH], float: 16, filter: 'nearest', 
 
 /**
  * The photo sharpened (an unsharp mask a texel of the brightness wide), as an editor sharpens an enlargement: the
- * edges the detail carries read crisp instead of soft. Then the stars, each a small round glow drawn at the screen's
- * own sharpness, from the texels around (5 x 5: a star has faded to nothing two texels out). Once, so it costs nothing
- * a frame. Its alpha keeps the brightness's fine detail (less its neighbours', a half for none), for sharpAt.
+ * edges the detail carries read crisp instead of soft. How hard is the converter's fit to the photo, as the screen
+ * shows it (0.05 for a space photo, 0.4 for a landscape photo); a drawing made before it holds 0, and a head that did
+ * not read back counts as one: those get 0.4. Then the stars, each a small round glow drawn at the screen's own
+ * sharpness, from the texels around (5 x 5: a star has faded to nothing two texels out). Once, so it costs nothing a
+ * frame. Its alpha keeps the brightness's fine detail (less its neighbours', a half for none), for sharpAt.
  */
 const crisp: Buffer = buffer({ once: true }, p => {
   const t = vec2(vec2(cellPoints() / F) / size)
@@ -796,7 +799,9 @@ const crisp: Buffer = buffer({ once: true }, p => {
     }
   }
   const fine = dot(vec3(c - near * 0.25), vec3(0.2126, 0.7152, 0.0722))
-  return vec4(clamp(vec3(c * 1.4 - near * 0.1 + light), vec3(0), vec3(1)), clamp(fine + 0.5, 0, 1))
+  const fit = bitsAt(SHARP, 8) * trusted()
+  const k = fit < 0.5 ? 0.4 : fit / 128
+  return vec4(clamp(vec3(c * (1 + k) - near * (k * 0.25) + light), vec3(0), vec3(1)), clamp(fine + 0.5, 0, 1))
 })
 
 // xy: where the pointer is, eased, in points; z: how present it is, 0 to 1, eased in and out.
