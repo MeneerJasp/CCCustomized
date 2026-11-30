@@ -35,6 +35,8 @@
   pixels, so the shader finds a letter by binary search. Letters render differently between browsers, so the alphabet is picked
   in this page's browser: make it in Chrome or Edge on the computer that shows it. At any other window size nothing
   reads and the photo shows from its cells, softer.
+  A picture enlarged from a smaller one (an anime still) can first have its stair-stepped outlines smoothed along
+  each edge ("Edges" in the page; see smoothEdges).
   Runs entirely in this page: nothing is uploaded.
 -->
 <style>
@@ -69,6 +71,10 @@
     <legend>Made for</legend>
     <label><input type="radio" name="way" id="braille" checked> Any window: the detail as Braille (Segoe UI Symbol), read at any size from about 1440 × 810</label>
     <label><input type="radio" name="way" id="glyphs"> The app maximised on a 1920 × 1080 screen (a window of 1920 × 1040 pixels): about 46% more detail, as Korean letters (Malgun Gothic). Make it in Chrome or Edge on the computer that shows it; at any other window size the photo shows softer, from its cells</label>
+  </fieldset>
+  <fieldset class="way">
+    <legend>Edges</legend>
+    <label><input type="checkbox" id="smooth"> Smooth jagged edges: for a picture enlarged from a smaller one (an anime still, a screenshot) whose outlines step like stairs. Leave it off for photos, where it softens fine texture along its grain. Takes about 15 s more</label>
   </fieldset>
   <div class="pick">
     <label class="drop" id="drop" tabindex="0">Drop a photo here, or press to choose one
@@ -863,10 +869,20 @@ function findStars(img, rule = STAR_RULE) {
     // its width from its core (how far it falls one pixel out), not its glow, which the blocks keep
     const fall = Math.min(0.9, Math.max(0.01, (top[y * w + x - 1] + top[y * w + x + 1] + top[(y - 1) * w + x] + top[(y + 1) * w + x]) / 4 / t))
     const sigma = Math.sqrt(-1 / (2 * Math.log(fall))) / 3, around = [0, 1, 2].map(c => RING.reduce((a, [i, j]) => a + px[((y + j) * w + x + i) * 3 + c], 0) / RING.length)
-    const [r, g, b] = [0, 1, 2].map(c => level(px[(y * w + x) * 3 + c] - around[c]))
     let s = 0
     for (let k = 1; k < 4; k++) if (Math.abs(0.2 + 0.15 * k - sigma) < Math.abs(0.2 + 0.15 * s - sigma)) s = k
-    found.push({ x: Math.min(SW * 4 - 1, Math.floor((x + 0.5 + cx) / 3 * 4)), y: Math.min(SH * 4 - 1, Math.floor((y + 0.5 + cy) / 3 * 4)), r, g, b, s, t })
+    const sx4 = Math.min(SW * 4 - 1, Math.floor((x + 0.5 + cx) / 3 * 4)), sy4 = Math.min(SH * 4 - 1, Math.floor((y + 0.5 + cy) / 3 * 4))
+    // Its colour: the glow's (spread s, where it is drawn) that best fits what stands above the ground over its 5 x 5,
+    // by least squares. Its centre's colour alone made a red ember with a white-hot core a white-blue speck.
+    const sp = 3 * spread({ s }), fit = [0, 0, 0]
+    let gg = 0
+    for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) {
+      const gw = Math.exp(-((x + i + 0.5 - (sx4 + 0.5) * 0.75) ** 2 + (y + j + 0.5 - (sy4 + 0.5) * 0.75) ** 2) / (2 * sp * sp))
+      gg += gw * gw
+      for (let c = 0; c < 3; c++) fit[c] += gw * (px[((y + j) * w + x + i) * 3 + c] - around[c])
+    }
+    const [r, g, b] = fit.map(v => level(v / gg))
+    found.push({ x: sx4, y: sy4, r, g, b, s, t })
   }
   found.sort((a, b) => b.t - a.t)
   const taken = new Set(), perRow = new Array(SH).fill(0), stars = []
@@ -1023,6 +1039,69 @@ async function fitToScreen(img, cells, R, cb, cr, stars) {
   }
 }
 
+/**
+ * A picture enlarged from a smaller one (an anime still, a screenshot) steps like stairs along its outlines, and the
+ * blocks carry the steps faithfully. This smooths along each edge, never across it: the picture drawn at twice the
+ * window's size (3840 x 2160 covered), each point's edge direction found from the gradients around it (the structure
+ * tensor), then averaged with the points along that direction (a Gaussian of 4.5 pixels), as far as the gradients agree
+ * on one direction: dots and flat ground stay as they are. About 12 s for a 4K picture. Returns a canvas.
+ */
+async function smoothEdges(img) {
+  const f = Math.max(3840 / (img.naturalWidth || img.width), 2160 / (img.naturalHeight || img.height))
+  const w = Math.round((img.naturalWidth || img.width) * f), h = Math.round((img.naturalHeight || img.height) * f), n = w * h
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h
+  const x2 = cv.getContext('2d'); x2.imageSmoothingQuality = 'high'; x2.drawImage(img, 0, 0, w, h)
+  const px = x2.getImageData(0, 0, w, h).data, L = new Float32Array(n)
+  for (let i = 0; i < n; i++) L[i] = 0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2]
+  const at = (x, y) => L[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))]
+  // The tensor (gx², gx gy, gy²) from Sobel gradients, then blurred (a Gaussian of 3 pixels) so it holds the edge's
+  // direction around each point, not the steps'.
+  const T = [new Float32Array(n), new Float32Array(n), new Float32Array(n)]
+  for (let y = 0; y < h; y++) {
+    if (!(y & 255)) await pause()
+    for (let x = 0; x < w; x++) {
+      const gx = at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x - 1, y) - at(x - 1, y + 1)
+      const gy = at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x, y - 1) - at(x + 1, y - 1)
+      T[0][y * w + x] = gx * gx / 64; T[1][y * w + x] = gx * gy / 64; T[2][y * w + x] = gy * gy / 64
+    }
+  }
+  const R = 9, K = Array.from({ length: 2 * R + 1 }, (_, k) => Math.exp(-((k - R) ** 2) / 18)), KS = K.reduce((a, b) => a + b), tmp = new Float32Array(n)
+  for (const t of T) {
+    await pause()
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let k = -R; k <= R; k++) s += K[k + R] * t[y * w + Math.min(w - 1, Math.max(0, x + k))]; tmp[y * w + x] = s / KS }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let k = -R; k <= R; k++) s += K[k + R] * tmp[Math.min(h - 1, Math.max(0, y + k)) * w + x]; t[y * w + x] = s / KS }
+  }
+  const S = 9, A = Array.from({ length: 2 * S + 1 }, (_, k) => Math.exp(-((k - S) ** 2) / (2 * 4.5 * 4.5))), AS = A.reduce((a, b) => a + b)
+  const out = new Uint8ClampedArray(px)
+  const read = (x, y, c) => {
+    x = Math.max(0, Math.min(w - 1.001, x)); y = Math.max(0, Math.min(h - 1.001, y))
+    const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, o = (j * w + i) * 4 + c
+    return (px[o] * (1 - fx) + px[o + 4] * fx) * (1 - fy) + (px[o + w * 4] * (1 - fx) + px[o + w * 4 + 4] * fx) * fy
+  }
+  for (let y = 0; y < h; y++) {
+    if (!(y & 127)) await pause()
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x, a = T[0][i], b = T[1][i], d = T[2][i], root = Math.sqrt((a - d) ** 2 + 4 * b * b)
+      const l1 = (a + d + root) / 2, l2 = (a + d - root) / 2
+      // how much: the gradients' agreement on one direction, faded in over the first 6 levels of edge strength
+      const m = (l1 + l2 > 1e-6 ? ((l1 - l2) / (l1 + l2)) ** 2 : 0) * Math.min(1, Math.sqrt(l1) / 6)
+      if (m < 0.02) continue
+      // the gradient's direction (l1's eigenvector); the edge runs across it
+      let gx = b, gy = l1 - a
+      if (Math.abs(gx) + Math.abs(gy) < 1e-9) { gx = l1 - d; gy = b }
+      if (Math.abs(gx) + Math.abs(gy) < 1e-9) continue
+      const len = Math.hypot(gx, gy), tx = -gy / len, ty = gx / len
+      for (let c = 0; c < 3; c++) {
+        let s = 0
+        for (let k = -S; k <= S; k++) s += A[k + S] * read(x + k * tx, y + k * ty, c)
+        out[i * 4 + c] = px[i * 4 + c] * (1 - m) + (s / AS) * m
+      }
+    }
+  }
+  x2.putImageData(new ImageData(out, w, h), 0, 0)
+  return cv
+}
+
 /** The background for a loaded <img>: `{ svg, plain, ref, rec, report }`. */
 async function photoToBackground(img, way = BRAILLE, rule) {
   status('Finding the stars…'); await pause()
@@ -1064,6 +1143,7 @@ let made = null
 async function run(img) {
   for (const b of ['download', 'copy']) document.getElementById(b).disabled = true
   const t = performance.now()
+  if (document.getElementById('smooth').checked) { status('Smoothing the jagged edges…'); await pause(); img = await smoothEdges(img) }
   made = await photoToBackground(img, document.getElementById('glyphs').checked ? GLYPHS : BRAILLE)
   const draw = (id, rgb) => {
     const d = new ImageData(RW, RH)
