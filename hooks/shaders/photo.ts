@@ -37,8 +37,9 @@ const TILE = 40
 const NONE = 2 + MAX_BIRDS
 // The flock (backdrop.tsx reads it off the drawing): how many birds; the middle of the band they fly in and its half
 // height, as fractions of the photo's height from the top; the largest wingspan, as a fraction of its width; their
-// colour as 0xRRGGBB. None for any other photo.
-const v = values({ q: [0, 4], busy: [0, 1], birds: [0, MAX_BIRDS], flockY: [0, 1], flockH: [0, 0.5], flockW: [0, 0.2], ink: [0, 16777215] })
+// colour in 10 bits, red 3, green 4, blue 3 (the app rounds a value to about 1024 steps of its range, so 0xRRGGBB came
+// out as 0xRR0000). None for any other photo.
+const v = values({ q: [0, 4], busy: [0, 1], birds: [0, MAX_BIRDS], flockY: [0, 1], flockH: [0, 0.5], flockW: [0, 0.2], ink: [0, 1023] })
 
 // Must match tools/photo-to-background.html: the literals below. Everything else is worked out from them, as the
 // converter does, so a change of grid cannot leave a stale offset behind (one did: the coefficients read from the
@@ -1181,9 +1182,9 @@ function wings(at: vec2, texel: number): number {
 /** The flock over the photo at `uv`: the gulls its tile holds (see aim). */
 function flock(uv: vec2, base: vec3): vec3 {
   const at = vec2(uv.x * 1920, (1 - uv.y) * 1080)
-  const r = floor(v.ink / 65536)
-  const g = floor((v.ink - r * 65536) / 256)
-  const ink = vec3(vec3(r, g, v.ink - r * 65536 - g * 256) / 255)
+  const r = floor(v.ink / 128)
+  const g = floor((v.ink - r * 128) / 8)
+  const ink = vec3(r / 7, g / 15, (v.ink - r * 128 - g * 8) / 7)
   const tile = aim.at(vec2(floor(at.x / TILE), max(floor(at.y / TILE), 0) + 1))
   const cover = max(max(wings(at, tile.x), wings(at, tile.y)), max(wings(at, tile.z), wings(at, tile.w)))
   return vec3(mix(base, ink, cover))

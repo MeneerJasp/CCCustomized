@@ -16,11 +16,14 @@ export const DEFAULT_QUALITY = 3
  * The gulls a converted photo's shader draws flying across it (shaders/photo.ts), from its root's data-flock: how
  * many, the middle and half height of their band (fractions of the photo's height from the top), the largest
  * wingspan (a fraction of its width) and their colour, as in data-flock="12 0.31 0.04 0.044 #050525". None without.
+ * The colour goes as 10 bits, red 3, green 4, blue 3: the app rounds a shader's value to about 1024 steps of its range.
  */
 export function flockOf(svg: string): { birds: number; flockY?: number; flockH?: number; flockW?: number; ink?: number } {
   const m = /^\s*<svg\b[^>]*?\sdata-flock="(\d+) ([\d.]+) ([\d.]+) ([\d.]+) #([0-9a-f]{6})"/i.exec(svg)
   if (!m) return { birds: 0 }
-  return { birds: Math.min(12, Number(m[1])), flockY: Number(m[2]), flockH: Number(m[3]), flockW: Number(m[4]), ink: parseInt(m[5] ?? '0', 16) }
+  const rgb = parseInt(m[5] ?? '0', 16)
+  const ink = (Math.round(((rgb >> 16) / 255) * 7) << 7) | (Math.round((((rgb >> 8) & 255) / 255) * 15) << 3) | Math.round(((rgb & 255) / 255) * 7)
+  return { birds: Math.min(12, Number(m[1])), flockY: Number(m[2]), flockH: Number(m[3]), flockW: Number(m[4]), ink }
 }
 
 /** The drawing with its motion taken out: Ultra low's still picture. */
