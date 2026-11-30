@@ -167,7 +167,8 @@ const BUDGET = 126000
 const SIGMA = 0.3
 const RW = 960, RH = 540
 const status = s => { document.getElementById('status').textContent = s }
-const pause = () => new Promise(r => setTimeout(r))
+// A message, not a timer: a browser slows timers in a tab out of sight (Claude's browser pane, say) to one a second.
+const pause = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0) })
 
 // sRGB 0..255 <-> OKLab, where distances match what the eye sees.
 const lin = c => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
@@ -1102,7 +1103,28 @@ async function smoothEdges(img) {
   return cv
 }
 
-/** The background for a loaded <img>: `{ svg, plain, ref, rec, report }`. */
+/**
+ * The photo's own colour for the app's theme (CCCustomized's look seed, which becomes the accent and tints the
+ * surfaces): the hue that is most vivid across the picture (chroma squared, so a small red moon beats a large dull
+ * sky), at a lightness and strength that read as an accent in both modes. A grey photo gives a grey seed.
+ */
+function seedOf(rgb) {
+  const N = 24, w = new Float64Array(N), w3 = new Float64Array(N), sa = new Float64Array(N), sb = new Float64Array(N)
+  for (let i = 0; i < rgb.length; i += 3 * 3) {
+    const [, a, b] = toLab(rgb[i], rgb[i + 1], rgb[i + 2]), c2 = a * a + b * b
+    const bin = Math.floor(((Math.atan2(b, a) / (2 * Math.PI) + 1) % 1) * N) % N
+    w[bin] += c2; w3[bin] += c2 * Math.sqrt(c2); sa[bin] += a * c2; sb[bin] += b * c2
+  }
+  let best = 0, most = -1
+  for (let k = 0; k < N; k++) { const near = w[(k + N - 1) % N] + w[k] + w[(k + 1) % N]; if (near > most) { most = near; best = k } }
+  let a = 0, b = 0, sum = 0, sum3 = 0
+  for (const k of [(best + N - 1) % N, best, (best + 1) % N]) { a += sa[k]; b += sb[k]; sum += w[k]; sum3 += w3[k] }
+  // How strong the vivid parts are (chroma weighted by chroma squared), at most an accent's strength.
+  const c = sum > 0 ? Math.min(0.17, sum3 / sum) : 0, h = Math.atan2(b, a)
+  return '#' + toRgb(0.66, c * Math.cos(h), c * Math.sin(h)).map(v => v.toString(16).padStart(2, '0')).join('')
+}
+
+/** The background for a loaded <img>: `{ svg, plain, ref, rec, seed, report }`. */
 async function photoToBackground(img, way = BRAILLE, rule) {
   status('Finding the stars…'); await pause()
   const found = findStars(img, rule), clean = document.createElement('canvas'), stars = found.stars
@@ -1132,10 +1154,10 @@ async function photoToBackground(img, way = BRAILLE, rule) {
   if (svg.length > BUDGET) throw new Error('The drawing came out too long.')
   status('Checking the drawing reads back…'); await pause()
   const notes = await verify(svg, code, stars, way)
-  const rec = compose(cells, d, RW, RH, stars)
+  const rec = compose(cells, d, RW, RH, stars), seed = seedOf(ref)
   return {
-    svg, plain: soft(best.cells), ref, rec,
-    report: `${best.k} colours, ${stars.length} stars and ${way.nbytes.toLocaleString()} bytes of detail, ${svg.length.toLocaleString()} characters, ${psnr(ref, rec).toFixed(1)} dB from the photo (${psnr(ref, upsample(cells, W, H, RW, RH, 3)).toFixed(1)} dB without the detail), sharpened ${(sharp / 128).toFixed(2)}; ${notes.join(', ')}`,
+    svg, plain: soft(best.cells), ref, rec, seed,
+    report: `theme colour ${seed}, ${best.k} colours, ${stars.length} stars and ${way.nbytes.toLocaleString()} bytes of detail, ${svg.length.toLocaleString()} characters, ${psnr(ref, rec).toFixed(1)} dB from the photo (${psnr(ref, upsample(cells, W, H, RW, RH, 3)).toFixed(1)} dB without the detail), sharpened ${(sharp / 128).toFixed(2)}; ${notes.join(', ')}`,
   }
 }
 
@@ -1172,8 +1194,19 @@ document.getElementById('download').addEventListener('click', () => {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([made.svg], { type: 'image/svg+xml' })); a.download = 'background.svg'; a.click()
 })
 document.getElementById('copy').addEventListener('click', async () => { await navigator.clipboard.writeText(made.svg); status('Copied.') })
-// ?src= converts a picture from this page's own site, for trying it out.
-const src = new URLSearchParams(location.search).get('src')
-if (src) load(src).catch(fail)
+// ?src= converts a picture from this page's own site. With &save= the drawing is sent back there when done (or the
+// error, as ?error=): tools/photo-server.ps1 serves the page and the photo that way and writes the drawing beside the
+// photo, so Claude can convert a photo by itself. &way=glyphs and &smooth=1 set those choices.
+const q = new URLSearchParams(location.search), src = q.get('src'), save = q.get('save')
+if (q.get('way') === 'glyphs') document.getElementById('glyphs').checked = true
+if (q.get('smooth') === '1') document.getElementById('smooth').checked = true
+const back = (query, body) => fetch(`${save}${save.includes('?') ? '&' : '?'}${query}`, { method: 'POST', body })
+if (src && !save) load(src).catch(fail)
+if (src && save) {
+  load(src)
+    .then(() => back(`seed=${encodeURIComponent(made.seed)}&report=${encodeURIComponent(made.report)}`, made.svg))
+    .then(r => status(r.ok ? 'Saved: Claude sets it as your background now. You can close this tab.' : `Saving failed (${r.status}).`))
+    .catch(e => { fail(e); back(`error=${encodeURIComponent(e.message)}`, '').catch(() => {}) })
+}
 </script>
 </html>
