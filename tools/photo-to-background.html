@@ -35,6 +35,8 @@
   main { max-width: 1180px; margin: 0 auto; padding: 32px 24px 48px }
   h1 { font-size: 22px; margin: 0 0 6px }
   p { margin: 0 0 16px; max-width: 70ch }
+  .way { border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px 12px; margin: 16px 0 0; max-width: 80ch }
+  .way label { display: block; margin-top: 6px }
   .pick { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 20px 0 }
   .drop { border: 1.5px dashed var(--line); border-radius: 10px; padding: 18px 20px; flex: 1; min-width: 260px; cursor: pointer }
   .drop.over { border-color: var(--accent) }
@@ -53,6 +55,11 @@
 <main>
   <h1>Photo to background</h1>
   <p>Choose a photo for CCCustomized. It is redrawn as 128 × 72 coloured cells, small enough for the app's limit for a background drawing, with about 90 KB of detail packed in as text. In the desktop app the background reads both back into a sharp photo and brings it to life (this needs Windows' Segoe UI Symbol font, which draws the packed detail); on your phone it shows softly blurred, from the cells alone. Everything happens in this page: nothing is uploaded.</p>
+  <fieldset class="way">
+    <legend>Made for</legend>
+    <label><input type="radio" name="way" id="braille" checked> Any window: the detail as Braille (Segoe UI Symbol), read at any size from about 1440 × 810</label>
+    <label><input type="radio" name="way" id="glyphs"> A 1920 × 1080 screen with the app filling it: about 30% more detail, as Korean letters (Malgun Gothic). Make it in Chrome or Edge on the computer that shows it; at any other window size the photo shows softer, from its cells</label>
+  </fieldset>
   <div class="pick">
     <label class="drop" id="drop" tabindex="0">Drop a photo here, or press to choose one
       <input type="file" id="file" accept="image/*" hidden>
@@ -106,6 +113,19 @@ const LAYER = SHORT * SDATA + (ROWS - SHORT) * DATA, SEGS = 3 * ROWS, NBYTES = 3
 const rowStart = s => { const l = Math.floor(s / ROWS), r = s - l * ROWS; return l * LAYER + (r < SHORT ? r * SDATA : SHORT * SDATA + (r - SHORT) * DATA) }
 const rowLen = s => (s % ROWS < SHORT ? SDATA : DATA)
 const rowOf = p => { const l = Math.floor(p / LAYER), q = p - l * LAYER; return l * ROWS + (q < SHORT * SDATA ? Math.floor(q / SDATA) : SHORT + Math.floor((q - SHORT * SDATA) / DATA)) }
+// The other way to carry the bytes, made for one window: a picture of exactly GW x GH pixels (a 1080p screen with the
+// app filling it), where 7 px Hangul in Malgun Gothic land on whole pixels and each draws the same pixels wherever it
+// is. A glyph is a 12-bit symbol: its place in its layer's alphabet of TABLE glyphs, which the drawing holds first,
+// sorted by fingerprint (each level of the glyph's window GX0..GX1 x GY0..GY1 times its weight, summed), so the
+// shader finds a glyph by binary search. Cells run across from the top left (cell c at x = 7c, its baseline GBASE
+// down); the first GSR rows stop GSC cells across, short of the photo's cells. Each layer holds GSL symbols after its
+// alphabet: about 30% more bytes than the Braille. At any other size nothing reads: the photo shows from its cells.
+const GW = 1920, GH = 1040, GP = 7, GBASE = 6, GX0 = 1, GX1 = 5, GY0 = 0, GY1 = 5
+const GNC = 274, GSC = 192, GSR = 45 // floor(GW / 7), GW * 0.7 / 7, ceil(GH * 0.3 / 7)
+const TABLE = 4096, GSL = 26000, GBYTES = (3 * GSL * 12) / 8
+const WEIGHT = Array.from({ length: (GX1 - GX0 + 1) * (GY1 - GY0 + 1) }, (_, i) => 1000 + ((i * 617) % 1187))
+/** Where cell j of a layer of glyphs is: its top left, in pixels. */
+const glyphCell = j => j < GSR * GSC ? [(j % GSC) * GP, Math.floor(j / GSC) * GP] : [((j - GSR * GSC) % GNC) * GP, (GSR + Math.floor((j - GSR * GSC) / GNC)) * GP]
 // Stars: bright points the shader draws sharp, instead of the blocks smearing them (or losing the faint ones). They
 // sit at the end of the bytes, in order along the rows of the stars' grid, the first star last: each takes 28 bits,
 // x in quarter texels (12), where in its row it is in quarter texels (2), its colour (r, g and b, 4 bits each, a
@@ -113,7 +133,7 @@ const rowOf = p => { const l = Math.floor(p / LAYER), q = p - l * LAYER; return 
 const STAR_BITS = 28, MAX_STARS = 2047, ROW_STARS = 15, END = NBYTES * 8
 // The layout's mark: a shader that finds another (a drawing made by an older converter) adds no detail rather than
 // reading the wrong bits. Raise it whenever the layout changes.
-const FORMAT = 0xaa
+const FORMAT = 0xaa, GFORMAT = 0xab
 // Rows of blocks in the order they are packed: the brightness's (BH of BW blocks), the blue's, the red's (CBH of CBW).
 const LINES = BH + 2 * CBH
 // The head, in bits: the brightness's step and the colour's (16 bits each, in 256ths of a level), the sharpening
@@ -253,9 +273,9 @@ const soft = cells => plain(cells).replace(`stdDeviation="${SIGMA}"`, 'stdDeviat
  * `[whole]` only in the HTML one) draws the shader's copy sharp, so it reads each cell's colour exactly; read through the
  * blur, cells came out a little off their neighbours and showed as squares.
  */
-const assemble = (cells, rows) => `<svg xmlns="http://www.w3.org/2000/svg"><style>[Whole]:not([whole]) g{filter:none}[shaderonly]{display:none}[whole]{transform-origin:100% 0;transform:scale(${+(1 / PF).toFixed(4)})}</style>` +
+const assemble = (cells, rows, open = BRAILLE.open) => `<svg xmlns="http://www.w3.org/2000/svg"><style>[Whole]:not([whole]) g{filter:none}[shaderonly]{display:none}[whole]{transform-origin:100% 0;transform:scale(${+(1 / PF).toFixed(4)})}</style>` +
   `<g Whole="1"><svg id="ccc-photo" x="${100 - PF * 100}%" width="${PF * 100}%" height="${PF * 100}%" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${cells}</svg></g>` +
-  `<svg id="ccc-data" ShaderOnly="1" width="100%" height="100%" viewBox="0 0 ${VW} ${VH}" preserveAspectRatio="none" text-rendering="geometricPrecision" font-family="Segoe UI Symbol" font-size="1000">${rows}</svg></svg>`
+  `${open}${rows}</svg></svg>`
 
 // Catmull-Rom, the way photo editors enlarge: `ch` channels, interleaved.
 const crw = t => { const t2 = t * t, t3 = t2 * t; return [(-t3 + 2 * t2 - t) / 2, (3 * t3 - 5 * t2 + 2) / 2, (-3 * t3 + 4 * t2 + t) / 2, (t3 - t2) / 2] }
@@ -446,14 +466,14 @@ function fitCodes(cy, cb, cr, bits, share = 0.16) {
   return { ...all, qc: colour.qc, lb: colour.lb, lr: colour.lr }
 }
 /** Everything as bytes, most significant bit first: the head, the tables, the codes line by line, the stars at the end. */
-function pack(code, stars, sharp) {
-  const out = new Uint8Array(NBYTES)
+function pack(code, stars, sharp, way) {
+  const END = way.nbytes * 8, out = new Uint8Array(way.nbytes)
   let pos = 0
   const put = (v, n) => { for (let i = n - 1; i >= 0; i--) { if ((v >> i) & 1) out[pos >> 3] |= 128 >> (pos & 7); pos++ } }
   put(Math.round(code.qy * 256), 16)
   put(Math.round(code.qc * 256), 16)
   put(sharp, 8)
-  put(FORMAT, 8)
+  put(way.format, 8)
   put(stars.length, 11)
   pos = TABLES
   for (const t of code.tables) { for (let l = 1; l <= MAXLEN; l++) put(t.counts[l], 8); for (const s of t.order) put(s, 8) }
@@ -501,6 +521,86 @@ function braille(bytes) {
     out += '</g>'
   }
   return out
+}
+
+/** A glyph window's fingerprint: its levels times their weights, summed (under 2^24, as the shader keeps it in a float). */
+const fingerprint = v => { let h = 0; for (let i = 0; i < v.length; i++) h += v[i] * WEIGHT[i]; return h }
+let alphabet = null
+/**
+ * Each layer's alphabet: TABLE Hangul syllables, as characters sorted by their fingerprint in that layer. A syllable
+ * is kept only if it draws the same pixels in two places (two sheets, the syllables in different orders) and its
+ * fingerprint is its own in every layer. Drawn as the app draws them, so it holds for the app on this computer.
+ */
+async function glyphAlphabet() {
+  if (alphabet) return alphabet
+  if (!document.fonts.check(`${GP}px "Malgun Gothic"`)) throw new Error('This needs the Malgun Gothic font (Windows).')
+  const COLS = 256
+  const A = []; for (let c = 0xac00; c <= 0xd7a3; c++) A.push(c)
+  const B = [...A], random = seeded(11)
+  for (let i = B.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [B[i], B[j]] = [B[j], B[i]] }
+  const at = new Map(B.map((c, i) => [c, i]))
+  const sheet = (order, fill) => {
+    const rows = Math.ceil(order.length / COLS), w = COLS * GP, h = rows * GP
+    let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="${w}" height="${h}"/><g font-family="Malgun Gothic" font-size="${GP}" fill="${fill}">`
+    for (let r = 0; r < rows; r++) s += `<text y="${r * GP + GBASE}">${String.fromCharCode(...order.slice(r * COLS, r * COLS + COLS))}</text>`
+    return { svg: s + '</g></svg>', w, h }
+  }
+  const win = (px, w, i, L) => {
+    const cx = (i % COLS) * GP, cy = Math.floor(i / COLS) * GP, v = []
+    for (let y = GY0; y <= GY1; y++) for (let x = GX0; x <= GX1; x++) v.push(px[((cy + y) * w + cx + x) * 4 + L])
+    return v
+  }
+  const prints = []
+  for (let L = 0; L < 3; L++) {
+    const fill = ['#f00', '#0f0', '#00f'][L], a = sheet(A, fill), b = sheet(B, fill)
+    const pa = await raster(a.svg, a.w, a.h), pb = await raster(b.svg, b.w, b.h)
+    prints.push(A.map((c, i) => { const v = win(pa, a.w, i, L); return v.join() === win(pb, b.w, at.get(c), L).join() ? fingerprint(v) : null }))
+  }
+  const seen = [new Set(), new Set(), new Set()], keep = []
+  for (let i = 0; i < A.length && keep.length < TABLE; i++) {
+    if (prints.some((f, L) => f[i] === null || seen[L].has(f[i]))) continue
+    prints.forEach((f, L) => seen[L].add(f[i]))
+    keep.push(i)
+  }
+  if (keep.length < TABLE) throw new Error('Too few distinct glyphs in this font.')
+  return (alphabet = [0, 1, 2].map(L => keep.map(i => ({ c: A[i], h: prints[L][i] })).sort((x, y) => x.h - y.h).map(g => g.c)))
+}
+/**
+ * The bytes as glyphs, three layers (red, green, blue) over black, screen-blended so each reads apart: in each layer
+ * its alphabet, then GSL symbols of 12 bits (the bytes' bits in order, most significant first; layer by layer).
+ */
+function glyphRows(bytes) {
+  const sym = k => { let v = 0; for (let b = k * 12; b < k * 12 + 12; b++) v = v * 2 + ((bytes[b >> 3] >> (7 - (b & 7))) & 1); return v }
+  let out = `<path d="M0 0H${(GW * 7) / 10}V${(GH * 3) / 10}H${GW}V${GH}H0z"/>`
+  for (let L = 0; L < 3; L++) {
+    const t = alphabet[L]
+    out += `<g fill="#${['f00', '0f0', '00f'][L]}" style="mix-blend-mode:screen">`
+    let y = -1, row = ''
+    for (let j = 0; j < TABLE + GSL; j++) {
+      const at = glyphCell(j)[1]
+      if (at !== y) { if (row) out += `<text y="${y + GBASE}">${row}</text>`; y = at; row = '' }
+      row += String.fromCharCode(j < TABLE ? t[j] : t[sym(L * GSL + j - TABLE)])
+    }
+    out += `<text y="${y + GBASE}">${row}</text></g>`
+  }
+  return out
+}
+/** The glyphs from a picture of the drawing GW x GH, as the shader reads them: the bytes, and which symbols were found. */
+function readGlyphs(px) {
+  const fp = (j, L) => { const [cx, cy] = glyphCell(j), v = []; for (let y = GY0; y <= GY1; y++) for (let x = GX0; x <= GX1; x++) v.push(px[((cy + y) * GW + cx + x) * 4 + L]); return fingerprint(v) }
+  const bytes = new Uint8Array(GBYTES), found = new Uint8Array(3 * GSL)
+  let put = 0
+  for (let L = 0; L < 3; L++) {
+    const t = Array.from({ length: TABLE }, (_, i) => fp(i, L))
+    for (let d = 0; d < GSL; d++) {
+      const h = fp(TABLE + d, L)
+      let at = 0
+      for (let half = 2048; half >= 1; half >>= 1) if (t[at + half - 1] < h) at += half
+      found[L * GSL + d] = t[Math.min(at, TABLE - 1)] === h ? 1 : 0
+      for (let b = 11; b >= 0; b--, put++) if ((at >> b) & 1) bytes[put >> 3] |= 128 >> (put & 7)
+    }
+  }
+  return { bytes, found }
 }
 
 // ---- Reading it back, step for step as hooks/shaders/photo.ts does (a check that the drawing carries what was packed).
@@ -560,19 +660,18 @@ function readBraille(px, w, h) {
  * start, and every cosine found by jumping from its block's start. Returns the three planes' cosines (in levels
  * times their step, 0..255 a step) and the stars, or nothing where the head did not read back.
  */
-function decode(bytes, good) {
-  const n = bytes.length
+function decode(bytes, way, read) {
+  const n = bytes.length, END = n * 8
   const byte = i => bytes[Math.min(i, n - 1)]
-  const okAt = i => good[rowOf(Math.min(i, n - 1))]
+  const okAt = i => way.okAt(read, Math.min(i, n - 1))
   // a 32-bit window from byte i, as the shader's `words` pass keeps it
   const word = i => ((byte(i) * 256 + byte(i + 1)) * 65536 + byte(i + 2) * 256 + byte(i + 3)) >>> 0
   const bits = (pos, w) => { const i = Math.floor(pos / 8); return w ? (((word(i) << (pos - i * 8)) >>> 0) >>> (32 - w)) : 0 }
   const fine = pos => okAt(Math.floor(pos / 8)) && okAt(Math.floor(pos / 8) + 3)
   const tablesEnd = () => { let p = TABLES; for (let t = 0; t < 2; t++) { let c = 0; for (let l = 1; l <= MAXLEN; l++) c += bits(p + (l - 1) * 8, 8); p += MAXLEN * 8 + c * 8 } return p }
-  let trusted = bits(40, 8) === FORMAT
-  for (let s = 0; trusted && rowStart(s) * 8 < tablesEnd(); s++) trusted = good[s]
+  const trusted = bits(40, 8) === way.format && way.headOk(read, tablesEnd())
   if (!trusted) return null
-  const keep = good.filter(g => !g).length > LOST ? 0 : 1
+  const keep = way.keep(read)
   const qy = bits(0, 16) / 256 * keep, qc = bits(16, 16) / 256 * keep
   // the look-up: lut[t][i] = symbol * 16 + length, for the 12 bits i
   const lut = [0, 1].map(t => {
@@ -627,10 +726,10 @@ function decode(bytes, good) {
     }
     return out
   }
-  return { qy, qc, y: plane(DW, DH, 0, qy), b: plane(CW, CH, BH, qc), r: plane(CW, CH, BH + CBH, qc), stars: starsOf(bits, fine) }
+  return { qy, qc, y: plane(DW, DH, 0, qy), b: plane(CW, CH, BH, qc), r: plane(CW, CH, BH + CBH, qc), stars: starsOf(bits, fine, END) }
 }
 /** The stars, as the shader reads them (each one's row from the rows' counts); one whose bits did not read back is left out. */
-function starsOf(bits, fine) {
+function starsOf(bits, fine, END) {
   const n = bits(STAR_COUNT, 11), rows = END - starBits(n), out = []
   let i = 0
   for (let r = 0; r < SH; r++) for (let c = bits(rows + r * 4, 4); c > 0; c--, i++) {
@@ -749,17 +848,41 @@ function compose(cells, d, w, h, stars) {
   addStars(out, w, h, stars)
   return out
 }
+/**
+ * The two ways to carry the bytes: how many, their mark, the rows that draw them, the drawing’s data element, the
+ * window sizes to check them at, how to read them back from a picture, and which read back.
+ */
+const BRAILLE = {
+  nbytes: NBYTES, format: FORMAT, rows: braille, sizes: [[1920, 1000], [1600, 900], [1440, 860]],
+  open: `<svg id="ccc-data" ShaderOnly="1" width="100%" height="100%" viewBox="0 0 ${VW} ${VH}" preserveAspectRatio="none" text-rendering="geometricPrecision" font-family="Segoe UI Symbol" font-size="1000">`,
+  read: (px, w, h) => readBraille(px, w, h),
+  okAt: (r, i) => r.good[rowOf(i)],
+  headOk: (r, end) => { for (let s = 0; rowStart(s) * 8 < end; s++) if (!r.good[s]) return false; return true },
+  keep: r => (r.good.filter(g => !g).length > LOST ? 0 : 1),
+  misread: r => `${r.good.filter(g => !g).length} of ${SEGS} rows misread`,
+}
+const GLYPHS = {
+  nbytes: GBYTES, format: GFORMAT, rows: glyphRows, sizes: [[GW, GH]],
+  open: `<svg id="ccc-data" ShaderOnly="1" width="100%" height="100%" viewBox="0 0 ${GW} ${GH}" preserveAspectRatio="none" font-family="Malgun Gothic" font-size="${GP}">`,
+  read: px => readGlyphs(px),
+  // the symbols byte i to i + 3 span
+  okAt: (r, i) => { for (let k = Math.floor((i * 8) / 12); k <= Math.floor((i * 8 + 31) / 12); k++) if (!r.found[Math.min(k, 3 * GSL - 1)]) return false; return true },
+  headOk: (r, end) => { for (let k = 0; k * 12 < end; k++) if (!r.found[k]) return false; return true },
+  keep: () => 1,
+  misread: r => `${r.found.filter(f => !f).length} of ${3 * GSL} glyphs misread`,
+}
+
 /** The drawing drawn as the app draws it (sized to the window), read back: what came through, as words. */
-async function verify(svg, code, stars) {
+async function verify(svg, code, stars, way) {
   const notes = []
   const want = { y: code.ly.map(v => v * code.qy), b: code.lb.map(v => v * code.qc), r: code.lr.map(v => v * code.qc) }
-  for (const [w, h] of [[1920, 1000], [1600, 900], [1440, 860]]) {
+  for (const [w, h] of way.sizes) {
     const sized = svg.replace('<svg xmlns="http://www.w3.org/2000/svg">', `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">`)
-    const { bytes, good } = readBraille(await raster(sized, w, h), w, h)
-    const d = decode(bytes, good)
+    const read = way.read(await raster(sized, w, h), w, h)
+    const d = decode(read.bytes, way, read)
     let off = d && JSON.stringify(d.stars) === JSON.stringify(stars) ? 0 : 1
     if (d) for (const p of ['y', 'b', 'r']) for (let i = 0; i < want[p].length; i++) off = Math.max(off, Math.abs(d[p][i] - want[p][i]))
-    notes.push(off < 1e-3 ? `${w} × ${h}: read back exactly` : `${w} × ${h}: ${good.filter(g => !g).length} of ${SEGS} rows misread`)
+    notes.push(off < 1e-3 ? `${w} × ${h}: read back exactly` : `${w} × ${h}: ${way.misread(read)}`)
     await pause()
   }
   return notes
@@ -806,7 +929,7 @@ function sharpening(img, cells, d, stars) {
 }
 
 /** The background for a loaded <img>: `{ svg, plain, ref, rec, report }`. */
-async function photoToBackground(img, rule) {
+async function photoToBackground(img, way = BRAILLE, rule) {
   status('Finding the stars…'); await pause()
   const found = findStars(img, rule), clean = document.createElement('canvas'), stars = found.stars
   clean.width = found.w; clean.height = found.h
@@ -814,8 +937,9 @@ async function photoToBackground(img, rule) {
   for (let i = 0; i < found.w * found.h; i++) { for (let c = 0; c < 3; c++) id.data[i * 4 + c] = Math.round(found.px[i * 3 + c]); id.data[i * 4 + 3] = 255 }
   clean.getContext('2d').putImageData(id, 0, 0)
   const ref = shrink(img, RW, RH, 2)
-  // The Braille's length is the same whatever its bytes: the cells get the rest.
-  const best = await bestCells(clean, BUDGET - assemble('', braille(new Uint8Array(NBYTES))).length)
+  if (way === GLYPHS) { status('Picking the glyphs…'); await pause(); await glyphAlphabet() }
+  // The rows' length is the same whatever their bytes: the cells get the rest.
+  const best = await bestCells(clean, BUDGET - assemble('', way.rows(new Uint8Array(way.nbytes)), way.open).length)
   status('Working out what the cells miss…'); await pause()
   const cells = toneCells(cellColours(best))
   const fine = shrink(clean, DW, DH, 2), near = upsample(cells, W, H, DW, DH, 3), R = new Float32Array(DW * DH)
@@ -823,18 +947,18 @@ async function photoToBackground(img, rule) {
   const fc = shrink(clean, CW, CH, 2), nc = upsample(cells, W, H, CW, CH, 3), B = new Float32Array(CW * CH), Rd = new Float32Array(CW * CH)
   for (let i = 0; i < CW * CH; i++) { const y1 = luma(fc, i), y0 = luma(nc, i); B[i] = fc[i * 3 + 2] - y1 - (nc[i * 3 + 2] - y0); Rd[i] = fc[i * 3] - y1 - (nc[i * 3] - y0) }
   status('Packing the detail…'); await pause()
-  const code = fitCodes(fdct(R, DW, DH), fdct(B, CW, CH), fdct(Rd, CW, CH), END - starBits(stars.length))
+  const code = fitCodes(fdct(R, DW, DH), fdct(B, CW, CH), fdct(Rd, CW, CH), way.nbytes * 8 - starBits(stars.length))
   const d = { qy: code.qy, qc: code.qc, y: code.ly.map(v => v * code.qy), b: code.lb.map(v => v * code.qc), r: code.lr.map(v => v * code.qc) }
   status('Fitting the sharpening…'); await pause()
   const sharp = sharpening(img, cells, d, stars)
-  const svg = assemble(best.cells, braille(pack(code, stars, sharp).bytes))
+  const svg = assemble(best.cells, way.rows(pack(code, stars, sharp, way).bytes), way.open)
   if (svg.length > BUDGET) throw new Error('The drawing came out too long.')
   status('Checking the drawing reads back…'); await pause()
-  const notes = await verify(svg, code, stars)
+  const notes = await verify(svg, code, stars, way)
   const rec = compose(cells, d, RW, RH, stars)
   return {
     svg, plain: soft(best.cells), ref, rec,
-    report: `${best.k} colours, ${stars.length} stars and ${NBYTES.toLocaleString()} bytes of detail, ${svg.length.toLocaleString()} characters, ${psnr(ref, rec).toFixed(1)} dB from the photo (${psnr(ref, upsample(cells, W, H, RW, RH, 3)).toFixed(1)} dB without the detail), sharpened ${(sharp / 128).toFixed(2)}; ${notes.join(', ')}`,
+    report: `${best.k} colours, ${stars.length} stars and ${way.nbytes.toLocaleString()} bytes of detail, ${svg.length.toLocaleString()} characters, ${psnr(ref, rec).toFixed(1)} dB from the photo (${psnr(ref, upsample(cells, W, H, RW, RH, 3)).toFixed(1)} dB without the detail), sharpened ${(sharp / 128).toFixed(2)}; ${notes.join(', ')}`,
   }
 }
 
@@ -842,7 +966,7 @@ let made = null
 async function run(img) {
   for (const b of ['download', 'copy']) document.getElementById(b).disabled = true
   const t = performance.now()
-  made = await photoToBackground(img)
+  made = await photoToBackground(img, document.getElementById('glyphs').checked ? GLYPHS : BRAILLE)
   const draw = (id, rgb) => {
     const d = new ImageData(RW, RH)
     for (let i = 0; i < RW * RH; i++) { for (let c = 0; c < 3; c++) d.data[i * 4 + c] = rgb[i * 3 + c]; d.data[i * 4 + 3] = 255 }
