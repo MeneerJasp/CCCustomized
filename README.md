@@ -103,3 +103,7 @@ claude plugin validate .
 ```
 
 How blocks should look (layout, colours, type sizes, states) is in [`STYLE.md`](STYLE.md).
+
+## Licence
+
+CCCustomized is source-available, not open source. You may install and use it for noncommercial purposes under the [PolyForm Strict License 1.0.0](LICENSE). You may not copy it into other work, change it, redistribute it, or use its code, drawings, themes or documentation to train AI models or to have them reproduce it. The full terms are in [LICENSE](LICENSE).
