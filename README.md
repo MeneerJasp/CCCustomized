@@ -22,7 +22,7 @@ Make the Claude desktop app look the way you want, and add small dashboard block
 /plugin install cccustomized --marketplace MeneerJasp/CCCustomized
 ```
 
-There is nothing else to set up. The first time Claude uses one of the plugin's tools, Claude Code asks your permission as usual, and you can choose "always allow".
+There is nothing else to set up. New chats have `/customize` right away. A chat you already had gets it once you send it a message, because Claude Code loads plugins when a chat starts. The first time Claude uses one of the plugin's tools, Claude Code asks your permission as usual, and you can choose "always allow".
 
 ## Use
 
