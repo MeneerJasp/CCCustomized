@@ -12,12 +12,12 @@ import type { Buffer } from 'claude-code/shader'
 // size. A code's length is known only from the codes before it, so every bit is first read as if a code started
 // there, and those reads are chained to jump 4 and 16 codes at a time: any cosine is then a few jumps from its block's
 // start, and any block's start a walk of jumps along its row. The cells are smoothed into a photo again (Catmull-Rom,
-// the way photo editors enlarge), the cosines turned back into detail, their block seams smoothed, and both added,
+// the way photo editors enlarge), the cosines turned back into detail, the blocks' overlap undone (see unlap), and both added,
 // then sharpened as a photo editor would, as hard as the converter found matches the photo (no grain: it read as
 // noise). It covers the whole window. A row of Braille that did not read back (its check fails: a window under about
 // 1440 x 810, or no Segoe UI Symbol) adds nothing of its blocks; the photo stays, softer.
 // A drawing made for one window (1920 x 1040 pixels: the app maximised on a 1080p screen) carries its bytes as 7 px
-// Korean letters instead, 12 bits a letter, a third more of them (see GW). They read only once the scene is exactly
+// Korean letters instead, 13 bits a letter, nearly half again as many bytes (see GW). They read only once the scene is exactly
 // that size: the app starts a shader at its weak-GPU sharpness and raises it to the window's own within a second or
 // two (it stays down while the display sleeps), and until then such a photo shows from its cells.
 // Then it is brought to life: it sits a little deeper than the window and shifts with the pointer, the lower part
@@ -85,11 +85,12 @@ const NBITS = NBYTES * 8
 /**
  * The other way a drawing can carry its bytes, made for one window: a picture of exactly GW x GH pixels (a 1080p
  * screen with the app filling it), where 7 px Hangul in Malgun Gothic land on whole pixels and each draws the same
- * pixels wherever it is. A glyph is a 12-bit symbol: its place in its layer's alphabet of 4096, which the drawing
- * holds first (TABLE cells), sorted by each glyph's fingerprint (a weighted sum of its pixels in the window GX0..GX1 x
- * GY0..GY1 of its 7 x 7 cell), so a glyph is found by binary search. Cells run across from the top left; the first GSR
- * rows stop GSC cells across, short of the photo's cells in the corner. Each layer holds GSL symbols after its
- * alphabet: half again as many bytes as the Braille. At any other size nothing reads, so the photo shows from its
+ * pixels wherever it is. A glyph is a 13-bit symbol: its place in the one alphabet of TABLE glyphs, which the green
+ * layer holds first, sorted by each glyph's fingerprint (a weighted sum of its pixels in the window GX0..GX1 x
+ * GY0..GY1 of its 7 x 7 cell, each pixel counted 0, 1 or 2 by the two cuts), so a glyph is found by binary search.
+ * Cells run across from the top left; the first GSR rows stop GSC cells across, short of the photo's cells in the
+ * corner. Each layer holds GSL symbols from cell D0 on: nearly half again as many bytes as the Braille (131,040 to
+ * 89,673). At any other size nothing reads, so the photo shows from its
  * cells alone. Must match tools/photo-to-background.html.
  */
 const GW = 1920
@@ -102,16 +103,28 @@ const GY1 = 5
 const GNC = 274
 const GSC = 192
 const GSR = 45
-const TABLE = 4096
-const GSL = 26000
+/** Bits a glyph: its place in the one alphabet of TABLE glyphs, drawn in the green layer alone. */
+const SB = 13
+const TABLE = 8192
+const GSL = 26880
 const GSYMS = 3 * GSL
-const GBYTES = (GSYMS * 12) / 8
-const GBITS = GSYMS * 12
+const GBYTES = (GSYMS * SB) / 8
+const GBITS = GSYMS * SB
+/**
+ * The layers draw a glyph at different levels (text is drawn with a gamma that goes by its colour), so a glyph is
+ * read as three levels a pixel, split at two cuts that fall between the same coverages in every layer. Cells 0 and 1
+ * of every layer hold a glyph whose pixel (RX, RY) is exactly at a cut: the cuts come from the drawing, not from here.
+ * The alphabet follows (green only), and the data starts on the next whole row, at cell D0.
+ */
+const REFS = 2
+const RX = 3
+const RY = 3
+const D0 = 8256
 /** The alphabets' fingerprints (all three layers' of an entry in one texel): TW a row of `rise`, after its five columns. */
-const TW = 15
+const TW = 10
 /** Cells a row of `glyphs` (each texel the three layers' symbols of one cell), and the rows they fill. */
 const SROW = DATA + 2
-const GROWS = 75
+const GROWS = 78
 /** A dot counts as there from this much of full colour (measured down to 1440 x 810, each height found: a dot gives 0.30 or more, a gap 0.16 or less). */
 const ON = 0.22
 /**
@@ -133,8 +146,8 @@ const ROW_STARS = 15
  * The layout's mark, in the head. A drawing made by an older converter has another there, and gets no detail rather
  * than the wrong bits read as detail.
  */
-const FORMAT = 170
-const GFORMAT = 171
+const FORMAT = 172
+const GFORMAT = 174
 /** Rows of blocks in the order packed: the brightness's (BH of BW blocks), the blue's, the red's (CBH of CBW). */
 const LINES = BH + 2 * CBH
 /**
@@ -151,9 +164,9 @@ const TABLES = STARTS + LINES * START_BITS
 const MAXLEN = 12
 /** The buffers that hold a texel a byte (WW x WH) and a texel a bit (PW x PH): enough for the longer of the two ways. */
 const WW = 2048
-const WH = 58
+const WH = 64
 const PW = 2048
-const PH = 460
+const PH = 512
 const MAXBYTES = GBYTES
 const MAXBITS = GBITS
 /** The rows of `words` the Braille's bytes reach. */
@@ -198,19 +211,28 @@ function glyphCell(j: number): vec2 {
   return vec2(c * GP, r * GP)
 }
 
+/** Cut c (0 or 1) in each layer: the level of pixel (RX, RY) of the reference glyph in cell c. */
+function cutOf(c: number): vec3 {
+  return vec3(floor(vec3(scene.sample(vec2((c * GP + RX + 0.5) / GW, 1 - (RY + 0.5) / GH)).rgb) * 255 + 0.5))
+}
+
 /**
- * The fingerprints of the glyphs in cell j, one a layer (the red one's in x): each level of the window times its
- * weight (1000 + 617 i mod 1187 for the i-th pixel, across then down), summed: under 2^24, so a float holds it
- * exactly. The three layers share their cells, so one read of a pixel serves all three.
+ * The fingerprints of the glyphs in cell j, one a layer (the red one's in x): each pixel of the window counted 0, 1
+ * or 2 (how many of its layer's two cuts it reaches) times its weight (1000 + (12289 i i + 40961 i) mod 262139 for
+ * the i-th pixel, across then down), summed: under 2^24, so a float holds it exactly. The three layers share their cells, so one read of a pixel serves all three.
  */
 function fingerprints(j: number): vec3 {
   const at = glyphCell(j)
+  const c0 = vec3(cutOf(0) - 0.5)
+  const c1 = vec3(cutOf(1) - 0.5)
   let h = vec3(0)
   for (let y = GY0; y <= GY1; y++) {
     for (let x = GX0; x <= GX1; x++) {
       const i = (y - GY0) * (GX1 - GX0 + 1) + x - GX0
-      const w = 1000 + i * 617 - over(i * 617, 1187) * 1187
-      h = vec3(h + floor(vec3(scene.sample(vec2((at.x + x + 0.5) / GW, 1 - (at.y + y + 0.5) / GH)).rgb) * 255 + 0.5) * w)
+      const m = i * i * 12289 + i * 40961
+      const w = 1000 + m - over(m, 262139) * 262139
+      const v = vec3(floor(vec3(scene.sample(vec2((at.x + x + 0.5) / GW, 1 - (at.y + y + 0.5) / GH)).rgb) * 255 + 0.5))
+      h = vec3(h + vec3(step(c0, v) + step(c1, v)) * w)
     }
   }
   return h
@@ -223,7 +245,7 @@ function fingerprints(j: number): vec3 {
  * heights up to half a dot's pitch either way), which is where the dots are rather than between them. And (x 4) one
  * shift for all four, at which the row's full first cell is brightest: in a small window, where the dots run into
  * each other, rows read best so. Each row is read both ways, and keeps the one its check passes. Past those five
- * columns (x 5 on): the fingerprints of the glyphs' three alphabets, TW a row (see tableAt).
+ * columns (x 5 on): the alphabet's fingerprints, three a texel, TW texels a row (see tableAt).
  */
 const rise: Buffer = buffer({ size: [5 + TW, SEGS], float: 32, filter: 'nearest', once: true }, p => {
   const layer = over(p.cell.y, ROWS)
@@ -234,7 +256,7 @@ const rise: Buffer = buffer({ size: [5 + TW, SEGS], float: 32, filter: 'nearest'
   let table = vec3(0)
   if (p.cell.x > 4.5) {
     const u = p.cell.y * TW + p.cell.x - 5
-    if (u < TABLE - 0.5) table = fingerprints(u)
+    if (u * 3 < TABLE - 0.5) table = vec3(fingerprints(REFS + u * 3).y, fingerprints(REFS + u * 3 + 1).y, fingerprints(REFS + u * 3 + 2).y)
   } else if (p.cell.x > 3.5) {
     for (let k = 0; k < 7; k++) {
       const o = (k - 3) * 0.1 * PITCH
@@ -275,31 +297,28 @@ const rise: Buffer = buffer({ size: [5 + TW, SEGS], float: 32, filter: 'nearest'
   return vec4(vec3(table + vec3(at, 0, 0)), 1)
 })
 
-/** Entry t of the three alphabets: their fingerprints (red, green, blue). */
-function tablesAt(t: number): vec3 {
-  const row = over(t, TW)
-  return vec3(rise.at(vec2(5 + t - row * TW, row)).xyz)
-}
-
-/** Entry t of layer `layer`'s alphabet: its fingerprint. */
-function tableAt(layer: number, t: number): number {
-  return dot(tablesAt(t), vec3(1 - step(0.5, layer), step(0.5, layer) - step(1.5, layer), step(1.5, layer)))
+/** Entry t of the alphabet: its fingerprint (three entries a texel of rise, TW texels a row: its texels cost what the Braille's search does on a weak GPU, so few of them). */
+function tableAt(t: number): number {
+  const u = over(t, 3)
+  const c = t - u * 3
+  const row = over(u, TW)
+  return dot(vec3(rise.at(vec2(5 + u - row * TW, row)).xyz), vec3(1 - step(0.5, c), step(0.5, c) - step(1.5, c), step(1.5, c)))
 }
 
 /**
- * The three symbols in data cell k (0 to GSL - 1) of the layers: each glyph's place in its layer's alphabet, found by
+ * The three symbols in data cell k (0 to GSL - 1) of the layers: each glyph's place in the alphabet, found by
  * binary search on its fingerprint (x, y, z); w: 1 + 2 + 4 for each that is there.
  */
 function symbolsOf(k: number): vec4 {
-  const h = fingerprints(TABLE + k)
+  const h = fingerprints(D0 + k)
   let at = vec3(0)
-  for (let s = 0; s < 12; s++) {
-    const half = signed(int(2048) >> int(s))
-    const v = vec3(tablesAt(at.x + half - 1).x, tablesAt(at.y + half - 1).y, tablesAt(at.z + half - 1).z)
+  for (let s = 0; s < SB; s++) {
+    const half = signed(int(4096) >> int(s))
+    const v = vec3(tableAt(at.x + half - 1), tableAt(at.y + half - 1), tableAt(at.z + half - 1))
     at = vec3(at + vec3(1 - step(h.x, v.x), 1 - step(h.y, v.y), 1 - step(h.z, v.z)) * half)
   }
   const last = vec3(min(at, vec3(TABLE - 1)))
-  const there = vec3(tablesAt(last.x).x, tablesAt(last.y).y, tablesAt(last.z).z)
+  const there = vec3(tableAt(last.x), tableAt(last.y), tableAt(last.z))
   const found = vec3(1 - step(vec3(0.5), abs(vec3(there - h))))
   return vec4(at, found.x + 2 * found.y + 4 * found.z)
 }
@@ -311,9 +330,9 @@ function cellByte(layer: number, g: number, r: number, h: vec4): number {
 }
 
 /**
- * Every cell of every row after its full one, as its byte over 255, read at the row's four heights (r) and at its
- * one shift (g): x the cell - 1 (0 the row's XOR byte), y the row (layer * ROWS + row). And the glyphs of data cell
- * y * SROW + x: the red's symbol + 4096 times the green's (b), the blue's + 4096 times which were found (a).
+ * Every cell of every row after its full one, its byte read at the row's four heights + 256 times its byte read at
+ * its one shift (r): x the cell - 1 (0 the row's XOR byte), y the row (layer * ROWS + row). And the glyphs of data
+ * cell y * SROW + x: the red's symbol (g), the green's (b), the blue's + 8192 times which were found (a).
  */
 const glyphs: Buffer = buffer({ size: [SROW, SEGS], float: 32, filter: 'nearest', once: true }, p => {
   const layer = over(p.cell.y, ROWS)
@@ -324,12 +343,14 @@ const glyphs: Buffer = buffer({ size: [SROW, SEGS], float: 32, filter: 'nearest'
   let sym = vec4(0)
   // whole rows, so only they are paid for (past GSL the reads are clamped and go unread)
   if (p.cell.y < GROWS - 0.5) sym = symbolsOf(k)
-  return vec4(cellByte(layer, g, r, heights) / 255, cellByte(layer, g, r, vec4(rise.at(vec2(4, p.cell.y)).x)) / 255, sym.x + 4096 * sym.y, sym.z + 4096 * sym.w)
+  return vec4(cellByte(layer, g, r, heights) + 256 * cellByte(layer, g, r, vec4(rise.at(vec2(4, p.cell.y)).x)), sym.x, sym.y, sym.z + 8192 * sym.w)
 })
 
 /** Cell x + 1 of row s both ways (as drawn, before its row's XOR): at its four heights (x), at its one shift (y). */
 function bothAt(x: number, s: number): vec2 {
-  return vec2(floor(vec2(glyphs.at(vec2(x, s)).rg) * 255 + 0.5))
+  const t = glyphs.at(vec2(x, s)).r
+  const shifted = over(t, 256)
+  return vec2(t - shifted * 256, shifted)
 }
 
 /**
@@ -342,11 +363,9 @@ const good: Buffer = buffer({ size: [SEGS + 1, 1], filter: 'nearest', once: true
   // another size passes by chance about once in 2^48.
   let sorted = 1
   if (s > SEGS - 0.5) {
-    for (let l = 0; l < 3; l++) {
-      for (let m = 0; m < 16; m++) {
-        const t = m * 255 + 7
-        sorted = sorted * step(tableAt(l, t) + 0.5, tableAt(l, t + 1))
-      }
+    for (let m = 0; m < 48; m++) {
+      const t = m * 170 + 7
+      sorted = sorted * step(tableAt(t) + 0.5, tableAt(t + 1))
     }
   }
   const len = SDATA + (DATA - SDATA) * step(SHORT - 0.5, s - over(s, ROWS) * ROWS)
@@ -372,38 +391,36 @@ function glyphMode(): number {
   return good.at(vec2(SEGS, 0)).r
 }
 
-/** Glyph symbol k (layer k / GSL, data cell k % GSL): its 12 bits (x), 1 if it was found (y). */
+/** Glyph symbol k (layer k / GSL, data cell k % GSL): its SB bits (x), 1 if it was found (y). */
 function symAt(k: number): vec2 {
   const n = min(k, GSYMS - 1)
   const layer = over(n, GSL)
   const j = n - layer * GSL
   const row = over(j, SROW)
-  const t = vec2(glyphs.at(vec2(j - row * SROW, row)).ba)
-  const green = over(t.x, 4096)
-  const flags = over(t.y, 4096)
-  const sym = layer < 0.5 ? t.x - green * 4096 : layer < 1.5 ? green : t.y - flags * 4096
+  const t = vec4(glyphs.at(vec2(j - row * SROW, row)))
+  const flags = over(t.w, 8192)
+  const sym = layer < 0.5 ? t.y : layer < 1.5 ? t.z : t.w - flags * 8192
   return vec2(sym, signed((int(flags) >> int(layer)) & 1))
 }
 
-/** Glyph symbols k and k + 1 as one 24-bit number (x), and 1 if both were found (y). */
-function pairOf(k: number): vec2 {
+/** The 16 bits from bit p of the symbols (x), and 1 if the three symbols they can span were found (y). */
+function bits16(p: number): vec2 {
+  const k = over(p, SB)
+  const o = p - k * SB
   const a = symAt(k)
   const b = symAt(k + 1)
-  return vec2(a.x * 4096 + b.x, a.y * b.y)
+  const c = symAt(k + 2)
+  // symbol k's last 13 - o bits, then the top o + 3 of the next two symbols' 26
+  const head = signed((int(a.x) & (int(8191) >> int(o))) << int(o + 3))
+  const tail = signed(((int(b.x) << 13) | int(c.x)) >> int(23 - o))
+  return vec2(head + tail, a.y * b.y * c.y)
 }
 
 /** From glyphs: byte i and the three after it, as two 16-bit halves (x, y), and 1 if every symbol they span was found (z). */
 function glyphWord(i: number): vec3 {
-  // Byte i starts 0, 4 or 8 bits into symbol k; its second half 16 bits on, 0, 4 or 8 bits into symbol k2.
-  const k = over(i * 2, 3)
-  const o = i * 8 - k * 12
-  const k2 = over(i * 8 + 16, 12)
-  const o2 = i * 8 + 16 - k2 * 12
-  const a = pairOf(k)
-  const b = pairOf(k2)
-  const hi = signed((int(a.x) >> int(8 - o)) & 65535)
-  const lo = signed((int(b.x) >> int(8 - o2)) & 65535)
-  return vec3(hi, lo, a.y * b.y)
+  const hi = bits16(i * 8)
+  const lo = bits16(i * 8 + 16)
+  return vec3(hi.x, lo.x, hi.y * lo.y)
 }
 
 /** Cell x + 1 of row s, as drawn (before its row's XOR), read the way its check passed. */
@@ -428,10 +445,12 @@ function byteAt(p: number): number {
 }
 
 /**
- * For each byte (across, then up): it and the three after it, as two 16-bit halves (x, y), so any 25 bits are one
- * read; z is 1 where all four read back, else 0. From the glyphs or from the Braille, whichever the drawing holds.
+ * For each byte (across, then up): it and the two after it, a byte each (r, g, b), so any 24 bits from a byte's start
+ * are one read (no read here takes more: a 20-bit start begins 0 or 4 bits in, a code's 12 or its level's 15 at most 7);
+ * a is 1 where it and the three after it read back, else 0. From the glyphs or from the Braille, whichever the drawing
+ * holds. Four bytes a texel, not 32-bit floats: a quarter of the memory, and under 512 KB a read of it costs little.
  */
-const words: Buffer = buffer({ size: [WW, WH], float: 32, filter: 'nearest', once: true }, p => {
+const words: Buffer = buffer({ size: [WW, WH], filter: 'nearest', once: true }, p => {
   const i = p.cell.y * WW + p.cell.x
   const last = NBYTES - 1
   let braille = vec3(0)
@@ -439,7 +458,9 @@ const words: Buffer = buffer({ size: [WW, WH], float: 32, filter: 'nearest', onc
     const ok = good.at(vec2(placeOf(min(i, last)).x, 0)).r * good.at(vec2(placeOf(min(i + 3, last)).x, 0)).r
     braille = vec3(byteAt(min(i, last)) * 256 + byteAt(min(i + 1, last)), byteAt(min(i + 2, last)) * 256 + byteAt(min(i + 3, last)), ok)
   }
-  return vec4(mix(braille, glyphWord(min(i, GBYTES - 1)), glyphMode()), 1)
+  const t = vec3(mix(braille, glyphWord(min(i, GBYTES - 1)), glyphMode()))
+  const b0 = over(t.x, 256)
+  return vec4(vec3(b0, t.x - b0 * 256, over(t.y, 256)) / 255, t.z)
 })
 
 /** The window of byte i (past the last byte, the last one's). */
@@ -448,17 +469,23 @@ function wordAt(i: number): vec4 {
   return words.at(vec2(j - over(j, WW) * WW, over(j, WW)))
 }
 
-/** `w` bits (1 to 24) from bit `pos`, most significant first. */
+/** `w` bits from bit `pos`, most significant first: `w` and the bits `pos` is into its byte come to 24 at most. */
 function bitsAt(pos: number, w: number): number {
   const i = over(pos, 8)
-  const t = wordAt(i)
-  const word = int((int(t.x) << 16) | int(t.y))
+  const t = vec3(floor(vec3(wordAt(i).xyz) * 255 + 0.5))
+  const word = int((int(t.x) << 24) | (int(t.y) << 16) | (int(t.z) << 8))
   return signed((word << int(pos - i * 8)) >>> int(32 - w))
+}
+
+/** Where row of blocks `line` starts: START_BITS bits read in two parts, as one read holds 24 bits from its byte's start. */
+function startAt(line: number): number {
+  const p = STARTS + line * START_BITS
+  return bitsAt(p, START_BITS - 12) * 4096 + bitsAt(p + START_BITS - 12, 12)
 }
 
 /** 1 where the bytes around bit `pos` read back, else 0. */
 function fineAt(pos: number): number {
-  return wordAt(over(pos, 8)).z
+  return wordAt(over(pos, 8)).w
 }
 
 /**
@@ -502,7 +529,7 @@ const lut: Buffer = buffer({ size: [64, 128], float: 32, filter: 'nearest', once
     for (let a = 0; a < 4; a++) {
       for (let b = 0; b < 64; b++) {
         const byte = (a * 64 + b) * 4
-        held = held * mix(1, wordAt(byte).z, step(byte * 8 + 0.5, end))
+        held = held * mix(1, wordAt(byte).w, step(byte * 8 + 0.5, end))
       }
     }
     all = all * mix(rows, held, glyph)
@@ -529,7 +556,7 @@ function trusted(): number {
  * blocks come after the brightness's, so a bit at or past the first of them is read with its table.
  */
 function stepOf(pos: number): vec2 {
-  const t = step(bitsAt(STARTS + BH * START_BITS, START_BITS) - 0.5, pos)
+  const t = step(startAt(BH) - 0.5, pos)
   const peek = bitsAt(pos, MAXLEN)
   const e = lut.at(vec2(peek - over(peek, 64) * 64, over(peek, 64) + t * 64))
   const run = over(e.x, 16)
@@ -538,33 +565,49 @@ function stepOf(pos: number): vec2 {
   const half = signed(int(1) << int(max(s, 1) - 1))
   const level = step(0.5, s) * (bits > half - 0.5 ? bits : bits - half * 2 + 1)
   const cover = e.y < 0.5 || e.x < 0.5 ? 64 : run + 1
-  return vec2(min(pos + e.y + s, MAXBITS - 1), cover + 128 * (level + 1024))
+  return vec2(min(pos + e.y + s, MAXBITS - 1), cover + 128 * (level + 32768))
 }
 
-/** For each bit (across, then up), the code that would start there, two bits a texel (a texel a bit would take too much memory). */
-const steps: Buffer = buffer({ size: [PW, PH / 2], float: 32, filter: 'nearest', once: true }, p => {
-  const pos = (p.cell.y * PW + p.cell.x) * 2
-  return vec4(stepOf(pos), stepOf(pos + 1))
+/** For each bit (across, then up), the code that would start there, in a texel's four bytes (half the memory of two bits a 32-bit float texel). */
+const steps: Buffer = buffer({ size: [PW, PH], filter: 'nearest', once: true }, p => {
+  const pos = p.cell.y * PW + p.cell.x
+  const t = stepOf(pos)
+  const level = over(t.y, 128)
+  const cover = t.y - level * 128
+  // r: how far on (0 to 27); g: the cosines covered (1 to 16, 0 for 64), and 32 more where the code's bytes read back (coef then need not
+  // read words for it); b, a: the level + 32768, high and low byte.
+  return vec4(max(t.x - pos, 0), (cover > 63.5 ? 0 : cover) + 32 * fineAt(pos), over(level, 256), level - over(level, 256) * 256) / 255
 })
 
 /** Bit `pos`'s jump in a buffer of two bits a texel (the even bit's in x and y, the odd one's in z and w). */
 function pairAt(b: Buffer, pos: number): vec2 {
   const h = over(pos, 2)
-  const t = b.at(vec2(h - over(h, PW) * PW, over(h, PW)))
-  return vec2(mix(vec2(t.xy), vec2(t.zw), pos - h * 2))
+  const t = vec4(floor(vec4(b.at(vec2(h - over(h, PW) * PW, over(h, PW)))) * 255 + 0.5))
+  // picked, not mixed: the coster then sees a jump lands near where it left
+  const two = pos - h * 2 > 0.5 ? vec2(t.zw) : vec2(t.xy)
+  const high = step(127.5, two.y)
+  return vec2(two.x + high * 256, two.y - high * 128)
+}
+
+/** A jump as its two bytes: how far (up to 511: the low byte, and a ninth bit atop the second), and the cosines covered, which past 64 count as 64 (a jump over 64 or more is never taken, nor is a sum with one in it). */
+function packed(j: vec2, pos: number): vec2 {
+  const far = max(j.x - pos, 0)
+  const high = over(far, 256)
+  return vec2(far - high * 256, high * 128 + min(j.y, 64))
 }
 
 /** Bit `pos`'s jump in a buffer that keeps how far it goes rather than where (`jump4`, `jump16`): where it lands. */
 function jumpAt(b: Buffer, pos: number): vec2 {
-  return vec2(pairAt(b, pos) + vec2(pos, 0))
+  const t = pairAt(b, pos)
+  return vec2(min(pos + t.x, MAXBITS - 1), t.y)
 }
 
-/** The code at bit `pos`: where the next one starts (x), the cosines it covers (y), its run of zeros (z), its level (w). */
+/** The code at bit `pos`: where the next one starts (x), the cosines it covers (y: its run of zeros and its level), 1 if its bytes read back (z), its level (w). */
 function stepAt(pos: number): vec4 {
-  const t = pairAt(steps, pos)
-  const level = over(t.y, 128)
-  const cover = t.y - level * 128
-  return vec4(t.x, cover, cover - 1, level - 1024)
+  const t = vec4(floor(vec4(steps.at(vec2(pos - over(pos, PW) * PW, over(pos, PW)))) * 255 + 0.5))
+  const fine = step(31.5, t.y)
+  const cover = t.y - fine * 32 < 0.5 ? 64 : t.y - fine * 32
+  return vec4(min(pos + t.x, MAXBITS - 1), cover, fine, t.z * 256 + t.w - 32768)
 }
 
 /** Four codes on from bit `pos`: where the fifth starts (x), the cosines the four cover (y). */
@@ -577,13 +620,12 @@ function four(pos: number): vec2 {
 }
 
 /**
- * Four codes on from each bit, two bits a texel (a buffer of a texel a bit would take too much memory), as how far
- * they go (at most 4 x 27 bits) and the cosines they cover (at most 256): whole numbers half floats hold exactly, in
- * half the memory.
+ * Four codes on from each bit, two bits a texel, each as two bytes (see packed): how far they go (at most 4 x 27
+ * bits) and the cosines they cover. Half the memory of 16-bit floats.
  */
-const jump4: Buffer = buffer({ size: [PW, PH / 2], float: 16, filter: 'nearest', once: true }, p => {
+const jump4: Buffer = buffer({ size: [PW, PH / 2], filter: 'nearest', once: true }, p => {
   const pos = (p.cell.y * PW + p.cell.x) * 2
-  return vec4(four(pos) - vec2(pos, 0), four(pos + 1) - vec2(pos + 1, 0))
+  return vec4(packed(four(pos), pos), packed(four(pos + 1), pos + 1)) / 255
 })
 
 /** Sixteen codes on from bit `pos`. */
@@ -595,10 +637,10 @@ function sixteen(pos: number): vec2 {
   return vec2(d.x, a.y + b.y + c.y + d.y)
 }
 
-/** Sixteen codes on, two bits a texel, as how far (at most 16 x 27 bits; the cosines at most 1024). */
-const jump16: Buffer = buffer({ size: [PW, PH / 2], float: 16, filter: 'nearest', once: true }, p => {
+/** Sixteen codes on, two bits a texel, as how far (at most 16 x 27 bits: nine bits) and the cosines covered. */
+const jump16: Buffer = buffer({ size: [PW, PH / 2], filter: 'nearest', once: true }, p => {
   const pos = (p.cell.y * PW + p.cell.x) * 2
-  return vec4(sixteen(pos) - vec2(pos, 0), sixteen(pos + 1) - vec2(pos + 1, 0))
+  return vec4(packed(sixteen(pos), pos), packed(sixteen(pos + 1), pos + 1)) / 255
 })
 
 /** One jump `j` of a block's walk `w`: taken while the cosines it passes stay at or before cosine k. */
@@ -645,7 +687,7 @@ function nextBlock(at: number): number {
  * block's end found as it is reached (a table of where a block would end from every bit cost more than all four).
  */
 const far: Buffer = buffer({ size: [BW / 64, LINES], float: 32, filter: 'nearest', once: true }, p => {
-  let at = bitsAt(STARTS + p.cell.y * START_BITS, START_BITS)
+  let at = startAt(p.cell.y)
   // up to 128 blocks before it, as 2 x 64: a loop runs at most 64 turns.
   for (let a = 0; a < 2; a++) {
     for (let b = 0; b < 64; b++) {
@@ -699,18 +741,18 @@ function onTo(w: vec2, k: number): vec2 {
 /** Cosine k's level times its step, for `w` the code that holds it: 0 in a run of zeros, past the block's end, or where its bits did not read back. */
 function levelOf(w: vec2, k: number, q: number): number {
   const e = stepAt(w.x)
-  return e.w * q * (1 - step(0.5, abs(w.y + e.z - k))) * (1 - step(63.5, e.y)) * fineAt(w.x)
+  return e.w * q * (1 - step(0.5, abs(w.y + e.y - 1 - k))) * (1 - step(63.5, e.y)) * e.z
 }
 
 /**
  * Each block's cosines in the order sent, four a texel: block across (16 texels each, HALF blocks a row), row of
  * blocks `line` two rows up. The first is found by jumping from the block's start, the next three at most a code on each.
  */
-const coef: Buffer = buffer({ size: [16 * HALF, 2 * LINES], float: 16, filter: 'nearest', once: true }, p => {
-  const line = over(p.cell.y, 2)
-  const bx = over(p.cell.x, 16) + (p.cell.y - line * 2) * HALF
+const coef: Buffer = buffer({ size: [16 * HALF, 2 * BH + 2 * CBH], float: 16, filter: 'nearest', once: true }, p => {
+  const chroma = step(2 * BH - 0.5, p.cell.y)
+  const line = mix(over(p.cell.y, 2), p.cell.y - BH, chroma)
+  const bx = over(p.cell.x, 16) + (1 - chroma) * (p.cell.y - line * 2) * HALF
   const k = (p.cell.x - over(p.cell.x, 16) * 16) * 4
-  const chroma = step(BH - 0.5, line)
   let out = vec4(0)
   if (bx < mix(BW, CBW, chroma) - 0.5) {
     // No detail at all where the head did not read back (z) or too many rows did not (w).
@@ -736,7 +778,7 @@ function cosineOf(bx: number, line: number, u: number, w: number): number {
   const j = over(k, 4)
   const lane = k - j * 4
   const h = step(HALF - 0.5, bx)
-  return dot(coef.at(vec2((bx - h * HALF) * 16 + j, line * 2 + h)), vec4(1 - step(0.5, lane), step(0.5, lane) - step(1.5, lane), step(1.5, lane) - step(2.5, lane), step(2.5, lane)))
+  return dot(coef.at(vec2((bx - h * HALF) * 16 + j, mix(line * 2 + h, line + BH, step(BH - 0.5, line)))), vec4(1 - step(0.5, lane), step(0.5, lane) - step(1.5, lane), step(1.5, lane) - step(2.5, lane), step(2.5, lane)))
 }
 
 /** A cosine of the 8 x 8 transform: frequency u at place x. */
@@ -766,13 +808,48 @@ const across: Buffer = buffer({ size: [DW / 4, HT], float: 16, filter: 'nearest'
   return vec4(t * (1 - chroma * step(2 * CW - 0.5, p.cell.x * 4)))
 })
 
-/** The planes: what the cells miss, 0 to 1 a step, y up, four texels across a texel. */
-const blocky: Buffer = buffer({ size: [DW / 4, HT], float: 16, filter: 'nearest', once: true }, p => {
-  const y = HT - 1 - p.cell.y
+/** The rows of the seam filter's undoing (the converter's V for s = 1.25, inverted). */
+function unmix(v: vec4): vec4 {
+  return vec4(dot(v, vec4(0.793454, -0.585549, 0.107971, -0.095156)), dot(v, vec4(0.520083, 0.659918, -0.48359, -0.067855)), dot(v, vec4(0.084839, 0.362624, 0.801246, -0.308009)), dot(v, vec4(0.052414, 0.012009, 0.149959, 0.89525)))
+}
+
+/** A vec4 back to front. */
+function rev(v: vec4): vec4 {
+  return vec4(v.w, v.z, v.y, v.x)
+}
+
+/**
+ * The four texels before a block seam (a) and the four after it (b) as they were before the converter filtered across
+ * the seam (a lapped transform: the blocks overlap, so they show no seams and hold more per bit): the first four when
+ * `second` is 0, the last four when 1.
+ */
+function unlap(a: vec4, b: vec4, second: number): vec4 {
+  const u = vec4(a + rev(b))
+  const w = unmix(vec4(rev(a) - b))
+  return vec4(mix(vec4(u + rev(w)), vec4(rev(u) - w), second) * 0.5)
+}
+
+/** Four texels of `across` undone down: packed texel qx of row y (y down). */
+function column(qx: number, y: number): vec4 {
   const y0 = over(y, 8) * 8
   let r = vec4(0)
-  for (let k = 0; k < 8; k++) r = vec4(r + across.at(vec2(p.cell.x, HT - 1 - y0 - k)) * basis(k, y - y0))
-  return vec4(r / 255)
+  for (let k = 0; k < 8; k++) r = vec4(r + across.at(vec2(qx, HT - 1 - y0 - k)) * basis(k, y - y0))
+  return r
+}
+
+/** The planes with the seams across undone: what the cells miss, 0 to 1 a step, y up, four texels across a texel. */
+const blocky: Buffer = buffer({ size: [DW / 4, HT], float: 16, filter: 'nearest', once: true }, p => {
+  const y = HT - 1 - p.cell.y
+  const chroma = step(DH - 0.5, y)
+  const x = p.cell.x * 4
+  const px = x - chroma * step(CW - 0.5, x) * CW
+  const pw = mix(DW, CW, chroma)
+  const half = over(px, 4) - over(px, 8) * 2
+  // A plane's own edge is no seam.
+  const seam = mix(step(0.5, px), 1 - step(pw - 4.5, px), half) * (1 - step(pw - 0.5, px))
+  const here = column(p.cell.x, y)
+  const other = column(clamp(p.cell.x + half * 2 - 1, 0, DW / 4 - 1), y)
+  return vec4(mix(here, unlap(mix(other, here, half), mix(here, other, half), 1 - half), seam) / 255)
 })
 
 /** A texel of the planes (y up). */
@@ -793,43 +870,32 @@ function planeHi(cell: vec2): vec2 {
   return vec2(mix(DW - 1, CW - 1 + step(CW - 0.5, cell.x) * CW, chroma), mix(HT - 1, CH - 1, chroma))
 }
 
-/**
- * A texel moved toward its neighbour across the nearest block seam: `k` is its place in its block, 0 to 7, counted
- * the way the blocks are packed, and `step0` the step across the seam. Where the step is under three steps q (its
- * plane's: the codec's) the two texels either side move toward each other, and a real edge stays.
- */
-function pulled(here: number, step0: number, k: number, cell: vec2): number {
-  const q = max(mix(bitsAt(0, 16), bitsAt(16, 16), 1 - step(CH - 0.5, cell.y)) / 256 / 255, 1e-6)
-  const pull = k > 6.5 ? 0.375 : k < 0.5 ? -0.375 : k > 5.5 ? 0.125 : k < 1.5 ? -0.125 : 0
-  return here + step0 * pull * max(0, 1 - abs(step0) / (3 * q))
-}
-
-/** Where the texels either side of the seam nearest `cell` along `dir` are: `k` its place in its block. A plane's own edge is no seam: both are kept inside the plane. */
-function seamSides(cell: vec2, k: number, dir: vec2): vec4 {
-  const toP0 = k < 3.5 ? -1 - k : 7 - k
-  return vec4(clamp(vec2(cell + dir * (toP0 + 1)), planeLo(cell), planeHi(cell)), clamp(vec2(cell + dir * toP0), planeLo(cell), planeHi(cell)))
-}
-
-/** A texel of the planes with the seam across nearest it smoothed. */
-function smoothAcross(cell: vec2): number {
-  const k = cell.x - over(cell.x, 8) * 8
-  const sides = seamSides(cell, k, vec2(1, 0))
-  return pulled(planeAt(cell), planeAt(vec2(sides.xy)) - planeAt(vec2(sides.zw)), k, cell)
+/** Texel x of row `row` (y down) of the planes. */
+function rowAt(x: number, row: number): number {
+  return planeAt(vec2(x, HT - 1 - clamp(row, 0, HT - 1)))
 }
 
 /**
- * And then down: the planes as they are added, -1 to 1 kept as 0 to 1 in two bytes, the coarse (r) and what it
- * misses (g), so a bilinear read of both is still exact (see `added`). Half the memory of 16-bit floats: it lets
- * the app draw the photo at a 1.2x window's full resolution instead of stretching it from 0.88 of it.
+ * And the seams down undone: the planes as they are added, -1 to 1 kept as 0 to 1 in two bytes, the coarse (r) and
+ * what it misses (g), so a bilinear read of both is still exact (see `added`). Half the memory of 16-bit floats: it
+ * lets the app draw the photo at a 1.2x window's full resolution instead of stretching it from 0.88 of it.
  */
 const detail: Buffer = buffer({ size: [DW, HT], filter: 'linear', once: true }, p => {
   const y = HT - 1 - p.cell.y
-  const k = y - over(y, 8) * 8
-  const sides = seamSides(p.cell, k, vec2(0, -1))
-  const v = pulled(smoothAcross(p.cell), smoothAcross(vec2(sides.xy)) - smoothAcross(vec2(sides.zw)), k, p.cell)
-  const x = clamp(v * 0.5 + 0.5, 0, 1)
-  const hi = floor(x * 255) / 255
-  return vec4(hi, (x - hi) * 255, 0, 1)
+  const chroma = step(DH - 0.5, y)
+  const py = y - chroma * DH
+  const k = py - over(py, 8) * 8
+  const first = 1 - step(3.5, k)
+  // The seam's first row after it; a plane's own edge is no seam.
+  const s0 = y - k + (1 - first) * 8
+  const seam = mix(1 - step(mix(DH, CH, chroma) - 0.5, py - k + 8), step(0.5, py - k), first)
+  const x = p.cell.x
+  const a = vec4(rowAt(x, s0 - 4), rowAt(x, s0 - 3), rowAt(x, s0 - 2), rowAt(x, s0 - 1))
+  const b = vec4(rowAt(x, s0), rowAt(x, s0 + 1), rowAt(x, s0 + 2), rowAt(x, s0 + 3))
+  const v = mix(planeAt(p.cell), lane4(unlap(a, b, first), k - (1 - first) * 4), seam)
+  const t = clamp(v * 0.5 + 0.5, 0, 1)
+  const hi = floor(t * 255) / 255
+  return vec4(hi, (t - hi) * 255, 0, 1)
 })
 
 /** A read of `detail` (r and g, or a weighted sum of reads whose weights add to 1) back to -1 to 1. */
@@ -961,15 +1027,15 @@ const starList: Buffer = buffer({ size: [2048, 1], float: 32, filter: 'nearest',
   return vec4((bitsAt(pos, 12) + 0.5) / 4, (row * 4 + bitsAt(pos + 12, 2) + 0.5) / 4, (r * 256 + g * 16 + b) * real, 0.2 + 0.15 * bitsAt(pos + 26, 2))
 })
 
-/** For each texel of the stars' grid (y up): 1 + the star whose centre is in it, else 0. The converter keeps one a texel. */
-const starGrid: Buffer = buffer({ size: [SW, SH], float: 16, filter: 'nearest', once: true }, p => {
+/** For each texel of the stars' grid (y up): 1 + the star whose centre is in it, else 0, as two bytes (r the high one). The converter keeps one a texel. */
+const starGrid: Buffer = buffer({ size: [SW, SH], filter: 'nearest', once: true }, p => {
   const row = starRows.at(vec2(SH - 1 - p.cell.y, 0))
   let found = 0
   for (let k = 0; k < ROW_STARS; k++) {
     const s = starList.at(vec2(row.x + k, 0))
     found = max(found, step(k + 0.5, row.y) * (1 - step(0.5, abs(floor(s.x) - p.cell.x))) * (row.x + k + 1))
   }
-  return vec4(found, 0, 0, 1)
+  return vec4(over(found, 256) / 255, (found - over(found, 256) * 256) / 255, 0, 1)
 })
 
 /**
@@ -990,7 +1056,8 @@ const crisp: Buffer = buffer({ once: true }, p => {
   let light = vec3(0)
   for (let j = 0; j < 5; j++) {
     for (let i = 0; i < 5; i++) {
-      const id = starGrid.at(vec2(floor(d) + vec2(i - 2, j - 2))).r
+      const cell = vec2(floor(vec2(starGrid.at(vec2(floor(d) + vec2(i - 2, j - 2))).rg) * 255 + 0.5))
+      const id = cell.x * 256 + cell.y
       const s = starList.at(vec2(max(id - 1, 0), 0))
       const off = vec2(vec2(s.xy) - here)
       const r = over(s.z, 256)
@@ -1089,6 +1156,7 @@ export default shader({
       const edge = length(away) - r.z * 380
       const wave = sin(edge * 0.05) * exp(-(edge * edge) / 2000) * exp(-r.z * 2.5) * (1 - smoothstep(0.8, 1.2, r.z)) * r.w
       push = vec2(push + vec2(normalize(vec2(away + 0.001))) * (wave * 12))
+      push = vec2(clamp(push, vec2(-25), vec2(25)))
       const uv = vec2(vec2(u - 0.5) / ZOOM + 0.5 + push / size)
       // A soft light where the pointer is (High up).
       const d = vec2(at - vec2(a.xy))

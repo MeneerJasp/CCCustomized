@@ -21,16 +21,18 @@
   shader plays, a style rule that only an HTML parse of the drawing matches hides the Braille and lays the cells over
   the whole window (the shader's copy of the drawing is read as XML, where the attribute names keep their capitals).
 
-  In the desktop app hooks/shaders/photo.ts reads it all back, smooths the cells into a photo and adds the detail
-  (its block seams smoothed). The Braille is drawn in Segoe UI Symbol (Windows); without it, or in a window under
+  In the desktop app hooks/shaders/photo.ts reads it all back, smooths the cells into a photo and adds the detail.
+  The blocks overlap (a lapped transform: the texels across every block seam are mixed before coding, and the shader
+  unmixes them), so no seams show; and the brightness is fitted to how the shader draws it on screen (enlarged, read a
+  little deeper than the window, sharpened), aiming at the photo drawn at that size. The Braille is drawn in Segoe UI Symbol (Windows); without it, or in a window under
   about 1440 x 810, the rows don't read back and the photo shows from the cells alone, softer.
   Everywhere else (phones, previews) the photo shows alone, softly blurred, without the Braille.
 
-  Or, made for one window ("Made for" in the page), the bytes go as 7 px Korean letters (Malgun Gothic), 12 bits a
+  Or, made for one window ("Made for" in the page), the bytes go as 7 px Korean letters (Malgun Gothic), 13 bits a
   letter, on a whole-pixel grid of the window's 1920 x 1040 pixels (the app maximised on a 1080p screen, at any app
-  zoom or Windows scaling): 117,000 bytes instead of 89,673 (about +0.5 to +0.8 dB on screen, measured on a landscape
-  photo). Each layer's alphabet of 4096 letters is drawn first, sorted by a fingerprint of each letter's pixels, so
-  the shader finds a letter by binary search. Letters render differently between browsers, so the alphabet is picked
+  zoom or Windows scaling): 131,040 bytes instead of 89,673 (about +0.8 to +1.2 dB on screen, measured on a landscape
+  photo). An alphabet of 8192 letters is drawn first (in the green layer), sorted by a fingerprint of each letter's
+  pixels, so the shader finds a letter by binary search. Letters render differently between browsers, so the alphabet is picked
   in this page's browser: make it in Chrome or Edge on the computer that shows it. At any other window size nothing
   reads and the photo shows from its cells, softer.
   Runs entirely in this page: nothing is uploaded.
@@ -62,11 +64,11 @@
 </style>
 <main>
   <h1>Photo to background</h1>
-  <p>Choose a photo for CCCustomized. It is redrawn as 128 × 72 coloured cells, small enough for the app's limit for a background drawing, with about 90 KB of detail packed in as text (or 117 KB, made for one window size: see Made for). In the desktop app the background reads both back into a sharp photo and brings it to life (this needs Windows' Segoe UI Symbol font, which draws the packed detail); on your phone it shows softly blurred, from the cells alone. Everything happens in this page: nothing is uploaded.</p>
+  <p>Choose a photo for CCCustomized. It is redrawn as 128 × 72 coloured cells, small enough for the app's limit for a background drawing, with about 90 KB of detail packed in as text (or 131 KB, made for one window size: see Made for). In the desktop app the background reads both back into a sharp photo and brings it to life (this needs Windows' Segoe UI Symbol font, which draws the packed detail); on your phone it shows softly blurred, from the cells alone. Everything happens in this page: nothing is uploaded.</p>
   <fieldset class="way">
     <legend>Made for</legend>
     <label><input type="radio" name="way" id="braille" checked> Any window: the detail as Braille (Segoe UI Symbol), read at any size from about 1440 × 810</label>
-    <label><input type="radio" name="way" id="glyphs"> The app maximised on a 1920 × 1080 screen (a window of 1920 × 1040 pixels): about 30% more detail, as Korean letters (Malgun Gothic). Make it in Chrome or Edge on the computer that shows it; at any other window size the photo shows softer, from its cells</label>
+    <label><input type="radio" name="way" id="glyphs"> The app maximised on a 1920 × 1080 screen (a window of 1920 × 1040 pixels): about 46% more detail, as Korean letters (Malgun Gothic). Make it in Chrome or Edge on the computer that shows it; at any other window size the photo shows softer, from its cells</label>
   </fieldset>
   <div class="pick">
     <label class="drop" id="drop" tabindex="0">Drop a photo here, or press to choose one
@@ -123,15 +125,18 @@ const rowLen = s => (s % ROWS < SHORT ? SDATA : DATA)
 const rowOf = p => { const l = Math.floor(p / LAYER), q = p - l * LAYER; return l * ROWS + (q < SHORT * SDATA ? Math.floor(q / SDATA) : SHORT + Math.floor((q - SHORT * SDATA) / DATA)) }
 // The other way to carry the bytes, made for one window: a picture of exactly GW x GH pixels (a 1080p screen with the
 // app filling it), where 7 px Hangul in Malgun Gothic land on whole pixels and each draws the same pixels wherever it
-// is. A glyph is a 12-bit symbol: its place in its layer's alphabet of TABLE glyphs, which the drawing holds first,
-// sorted by fingerprint (each level of the glyph's window GX0..GX1 x GY0..GY1 times its weight, summed), so the
-// shader finds a glyph by binary search. Cells run across from the top left (cell c at x = 7c, its baseline GBASE
-// down); the first GSR rows stop GSC cells across, short of the photo's cells. Each layer holds GSL symbols after its
-// alphabet: about 30% more bytes than the Braille. At any other size nothing reads: the photo shows from its cells.
+// is. A glyph is a 13-bit symbol: its place in the one alphabet of TABLE glyphs, which the green layer holds first,
+// sorted by fingerprint (each pixel of the glyph's window GX0..GX1 x GY0..GY1 counted 0, 1 or 2 by two cuts, times its
+// weight, summed), so the shader finds a glyph by binary search. Cells run across from the top left (cell c at x = 7c,
+// its baseline GBASE down); the first GSR rows stop GSC cells across, short of the photo's cells. Each layer holds GSL
+// symbols from cell D0 on: 46% more bytes than the Braille. At any other size nothing reads: the photo shows from its cells.
 const GW = 1920, GH = 1040, GP = 7, GBASE = 6, GX0 = 1, GX1 = 5, GY0 = 0, GY1 = 5
 const GNC = 274, GSC = 192, GSR = 45 // floor(GW / 7), GW * 0.7 / 7, ceil(GH * 0.3 / 7)
-const TABLE = 4096, GSL = 26000, GBYTES = (3 * GSL * 12) / 8
-const WEIGHT = Array.from({ length: (GX1 - GX0 + 1) * (GY1 - GY0 + 1) }, (_, i) => 1000 + ((i * 617) % 1187))
+const SB = 13, TABLE = 1 << SB, GSL = 26880, GBYTES = (3 * GSL * SB) / 8
+// Cells 0 and 1 of every layer: the two glyphs whose pixel (RX, RY) is each cut's level in that layer. Then the one
+// alphabet (green only), and the data from the next whole row on (D0).
+const REFS = 2, RX = 3, RY = 3, D0 = Math.ceil((REFS + TABLE) / GSC) * GSC
+const WEIGHT = Array.from({ length: (GX1 - GX0 + 1) * (GY1 - GY0 + 1) }, (_, i) => 1000 + ((i * i * 12289 + i * 40961) % 262139))
 /** Where cell j of a layer of glyphs is: its top left, in pixels. */
 const glyphCell = j => j < GSR * GSC ? [(j % GSC) * GP, Math.floor(j / GSC) * GP] : [((j - GSR * GSC) % GNC) * GP, (GSR + Math.floor((j - GSR * GSC) / GNC)) * GP]
 // Stars: bright points the shader draws sharp, instead of the blocks smearing them (or losing the faint ones). They
@@ -141,7 +146,7 @@ const glyphCell = j => j < GSR * GSC ? [(j % GSC) * GP, Math.floor(j / GSC) * GP
 const STAR_BITS = 28, MAX_STARS = 2047, ROW_STARS = 15, END = NBYTES * 8
 // The layout's mark: a shader that finds another (a drawing made by an older converter) adds no detail rather than
 // reading the wrong bits. Raise it whenever the layout changes.
-const FORMAT = 0xaa, GFORMAT = 0xab
+const FORMAT = 0xac, GFORMAT = 0xae
 // Rows of blocks in the order they are packed: the brightness's (BH of BW blocks), the blue's, the red's (CBH of CBW).
 const LINES = BH + 2 * CBH
 // The head, in bits: the brightness's step and the colour's (16 bits each, in 256ths of a level), the sharpening
@@ -378,23 +383,25 @@ function idct(coef, w, h) {
   return out
 }
 /**
- * A plane's block seams smoothed, as the shader does: across each seam, the two texels either side move toward each
- * other where the step is small enough to be the codec's (under three steps q), and a real edge stays.
+ * A lapped transform: before the DCT the eight texels across every block seam are mixed (the four each side summed
+ * and differenced back to front, the differences turned by LAP), so the blocks overlap: no seams to smooth afterwards,
+ * and more of the photo per bit (measured +0.2 to +0.5 dB on screen). The shader undoes it with UNLAP (LAP inverted)
+ * after its DCT. LAP is J C2' diag(1.25, 1, 1, 1) C4 J (C2, C4: the four-point cosine transforms, J: back to front).
  */
-function deblock(d, w, h, q) {
-  const K = { 7: 0.375, 0: -0.375, 6: 0.125, 1: -0.125 }
-  const along = (src, across) => {
-    const out = new Float32Array(w * h)
-    const at = (x, y) => src[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))]
-    const [dx, dy] = across ? [1, 0] : [0, 1]
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const k = (across ? x : y) % 8, toP0 = k < 4 ? -1 - k : 7 - k
-      const D = at(x + dx * (toP0 + 1), y + dy * (toP0 + 1)) - at(x + dx * toP0, y + dy * toP0)
-      out[y * w + x] = src[y * w + x] + D * (K[k] ?? 0) * Math.max(0, 1 - Math.abs(D) / (3 * q))
+const LAP = [[0.824493, 0.608473, 0.217125, 0.208456], [-0.55451, 0.748309, 0.49491, 0.168051], [0.13901, -0.395199, 0.933532, 0.306001], [-0.064118, 0.020536, -0.175723, 1.051291]]
+const UNLAP = [[0.793454, -0.585549, 0.107971, -0.095156], [0.520083, 0.659918, -0.48359, -0.067855], [0.084839, 0.362624, 0.801246, -0.308009], [0.052414, 0.012009, 0.149959, 0.89525]]
+function lap(d, w, h, V) {
+  const pass = (src, across) => {
+    const out = new Float32Array(src), n = across ? w : h, m = across ? h : w
+    for (let line = 0; line < m; line++) for (let s = 8; s < n; s += 8) {
+      const at = i => across ? line * w + s + i : (s + i) * w + line
+      const a = [-4, -3, -2, -1].map(i => src[at(i)]), b = [0, 1, 2, 3].map(i => src[at(i)])
+      const u = a.map((x, i) => x + b[3 - i]), v = a.map((_, i) => a[3 - i] - b[i]), v2 = V.map(r => r.reduce((t, x, i) => t + x * v[i], 0))
+      for (let i = 0; i < 4; i++) { out[at(i - 4)] = (u[i] + v2[3 - i]) / 2; out[at(i)] = (u[3 - i] - v2[i]) / 2 }
     }
     return out
   }
-  return along(along(d, true), false)
+  return pass(pass(d, true), false)
 }
 
 // ---- The codes: each block's cosines in order, as runs of zeros and the level after them (as JPEG: a symbol
@@ -531,13 +538,14 @@ function braille(bytes) {
   return out
 }
 
-/** A glyph window's fingerprint: its levels times their weights, summed (under 2^24, as the shader keeps it in a float). */
+/** A glyph window's fingerprint: its pixels' counts (0, 1 or 2) times their weights, summed (under 2^24, as the shader keeps it in a float). */
 const fingerprint = v => { let h = 0; for (let i = 0; i < v.length; i++) h += v[i] * WEIGHT[i]; return h }
 let alphabet = null
 /**
- * Each layer's alphabet: TABLE Hangul syllables, as characters sorted by their fingerprint in that layer. A syllable
- * is kept only if it draws the same pixels in two places (two sheets, the syllables in different orders) and its
- * fingerprint is its own in every layer. Drawn as the app draws them, so it holds for the app on this computer.
+ * The alphabet: TABLE Hangul syllables, as characters sorted by their fingerprint, and the two glyphs that carry the
+ * cuts. A syllable is kept only if it draws the same pixels in two places (two sheets, the syllables in different
+ * orders), splits the same way at the cuts in every layer, and its fingerprint is its own. Drawn as the app draws
+ * them, so it holds for the app on this computer.
  */
 async function glyphAlphabet() {
   if (alphabet) return alphabet
@@ -558,54 +566,83 @@ async function glyphAlphabet() {
     for (let y = GY0; y <= GY1; y++) for (let x = GX0; x <= GX1; x++) v.push(px[((cy + y) * w + cx + x) * 4 + L])
     return v
   }
-  const prints = []
+  // G[L][i]: glyph i's window in layer L, or null if it draws differently in another place
+  const G = []
   for (let L = 0; L < 3; L++) {
     const fill = ['#f00', '#0f0', '#00f'][L], a = sheet(A, fill), b = sheet(B, fill)
     const pa = await raster(a.svg, a.w, a.h), pb = await raster(b.svg, b.w, b.h)
-    prints.push(A.map((c, i) => { const v = win(pa, a.w, i, L); return v.join() === win(pb, b.w, at.get(c), L).join() ? fingerprint(v) : null }))
+    G.push(A.map((c, i) => { const v = win(pa, a.w, i, L); return v.join() === win(pb, b.w, at.get(c), L).join() ? v : null }))
   }
-  const seen = [new Set(), new Set(), new Set()], keep = []
+  const ok = A.map((_, i) => G.every(g => g[i])), N = WEIGHT.length
+  // The layers draw a glyph at different levels (the text's gamma goes by its colour), each a rising function of the
+  // same coverage. A cut: a level in each layer that splits every pixel of every glyph the same way in all three.
+  const lo = [0, 1].map(() => new Int16Array(256).fill(999)), hi = [0, 1].map(() => new Int16Array(256).fill(-1))
+  for (let i = 0; i < A.length; i++) if (ok[i]) for (let j = 0; j < N; j++) { const g = G[1][i][j]; [0, 2].forEach((L, k) => { const v = G[L][i][j]; if (v < lo[k][g]) lo[k][g] = v; if (v > hi[k][g]) hi[k][g] = v }) }
+  const cuts = []
+  for (let t = 1; t < 256; t++) {
+    const th = [0, 1].map(k => { let mx = -1, mn = 999; for (let g = 0; g < t; g++) mx = Math.max(mx, hi[k][g]); for (let g = t; g < 256; g++) mn = Math.min(mn, lo[k][g]); return mx < mn && mn < 999 ? mn : -1 })
+    if (th[0] >= 0 && th[1] >= 0 && lo[0][t] < 999) cuts.push([th[0], t, th[1]])
+  }
+  // A cut is usable if some glyph's pixel (RX, RY) sits exactly on it in every layer: that glyph carries the cut to the shader.
+  const rp = (RY - GY0) * (GX1 - GX0 + 1) + RX - GX0
+  const carrier = c => A.findIndex((_, i) => ok[i] && G.every((g, L) => g[i][rp] === c[L]))
+  const usable = cuts.map(c => ({ c, i: carrier(c) })).filter(u => u.i >= 0)
+  if (!usable.length) throw new Error('No two cuts to read the glyphs by.')
+  const near = t => usable.reduce((b, u) => Math.abs(u.c[1] - t) < Math.abs(b.c[1] - t) ? u : b)
+  const two = [near(85), near(170)]
+  if (two[0] === two[1]) throw new Error('No two cuts to read the glyphs by.')
+  const q = (v, L) => (v >= two[0].c[L] ? 1 : 0) + (v >= two[1].c[L] ? 1 : 0)
+  const seen = new Set(), prints = new Set(), keep = []
   for (let i = 0; i < A.length && keep.length < TABLE; i++) {
-    if (prints.some((f, L) => f[i] === null || seen[L].has(f[i]))) continue
-    prints.forEach((f, L) => seen[L].add(f[i]))
-    keep.push(i)
+    if (!ok[i]) continue
+    const k = G.map((g, L) => g[i].map(v => q(v, L)))
+    if (k[0].join() !== k[1].join() || k[1].join() !== k[2].join()) throw new Error('The cuts split a glyph differently by layer.')
+    const h = fingerprint(k[0])
+    if (seen.has(k[0].join()) || prints.has(h)) continue
+    seen.add(k[0].join()); prints.add(h); keep.push({ c: A[i], h })
   }
-  if (keep.length < TABLE) throw new Error('Too few distinct glyphs in this font.')
-  return (alphabet = [0, 1, 2].map(L => keep.map(i => ({ c: A[i], h: prints[L][i] })).sort((x, y) => x.h - y.h).map(g => g.c)))
+  if (keep.length < TABLE) throw new Error('Too few distinct glyphs in this font: ' + keep.length)
+  return (alphabet = { refs: two.map(u => A[u.i]), t: keep.sort((x, y) => x.h - y.h).map(g => g.c) })
 }
 /**
  * The bytes as glyphs, three layers (red, green, blue) over black, screen-blended so each reads apart: in each layer
- * its alphabet, then GSL symbols of 12 bits (the bytes' bits in order, most significant first; layer by layer).
+ * the two cut glyphs (green then the alphabet), then from cell D0 GSL symbols of SB bits (the bytes' bits in order,
+ * most significant first; layer by layer).
  */
 function glyphRows(bytes) {
-  const sym = k => { let v = 0; for (let b = k * 12; b < k * 12 + 12; b++) v = v * 2 + ((bytes[b >> 3] >> (7 - (b & 7))) & 1); return v }
+  const sym = k => { let v = 0; for (let b = k * SB; b < k * SB + SB; b++) v = v * 2 + ((bytes[b >> 3] >> (7 - (b & 7))) & 1); return v }
   let out = `<path d="M0 0H${(GW * 7) / 10}V${(GH * 3) / 10}H${GW}V${GH}H0z"/>`
+  const t = alphabet.t, refs = String.fromCharCode(...alphabet.refs)
   for (let L = 0; L < 3; L++) {
-    const t = alphabet[L]
     out += `<g fill="#${['f00', '0f0', '00f'][L]}" style="mix-blend-mode:screen">`
     let y = -1, row = ''
-    for (let j = 0; j < TABLE + GSL; j++) {
+    // green holds the alphabet after the two reference glyphs; red and blue only those two, then their data
+    const first = L === 1 ? REFS + TABLE : REFS
+    for (let j = 0; j < D0 + GSL; j++) {
+      if (j >= first && j < D0) continue
       const at = glyphCell(j)[1]
       if (at !== y) { if (row) out += `<text y="${y + GBASE}">${row}</text>`; y = at; row = '' }
-      row += String.fromCharCode(j < TABLE ? t[j] : t[sym(L * GSL + j - TABLE)])
+      row += j < REFS ? refs[j] : j < first ? String.fromCharCode(t[j - REFS]) : String.fromCharCode(t[sym(L * GSL + j - D0)])
     }
     out += `<text y="${y + GBASE}">${row}</text></g>`
   }
   return out
 }
-/** The glyphs from a picture of the drawing GW x GH, as the shader reads them: the bytes, and which symbols were found. */
+/** The glyphs from a picture of the drawing GW x GH, as the shader would read them: the bytes, and which symbols were found. */
 function readGlyphs(px) {
-  const fp = (j, L) => { const [cx, cy] = glyphCell(j), v = []; for (let y = GY0; y <= GY1; y++) for (let x = GX0; x <= GX1; x++) v.push(px[((cy + y) * GW + cx + x) * 4 + L]); return fingerprint(v) }
+  const level = (j, x, y, L) => { const [cx, cy] = glyphCell(j); return px[((cy + y) * GW + cx + x) * 4 + L] }
+  const cut = [0, 1, 2].map(L => [level(0, RX, RY, L), level(1, RX, RY, L)])
+  const fp = (j, L) => { const v = []; for (let y = GY0; y <= GY1; y++) for (let x = GX0; x <= GX1; x++) { const l = level(j, x, y, L); v.push((l >= cut[L][0] ? 1 : 0) + (l >= cut[L][1] ? 1 : 0)) } return fingerprint(v) }
   const bytes = new Uint8Array(GBYTES), found = new Uint8Array(3 * GSL)
+  const t = Array.from({ length: TABLE }, (_, i) => fp(REFS + i, 1))
   let put = 0
   for (let L = 0; L < 3; L++) {
-    const t = Array.from({ length: TABLE }, (_, i) => fp(i, L))
     for (let d = 0; d < GSL; d++) {
-      const h = fp(TABLE + d, L)
+      const h = fp(D0 + d, L)
       let at = 0
-      for (let half = 2048; half >= 1; half >>= 1) if (t[at + half - 1] < h) at += half
+      for (let half = TABLE >> 1; half >= 1; half >>= 1) if (t[at + half - 1] < h) at += half
       found[L * GSL + d] = t[Math.min(at, TABLE - 1)] === h ? 1 : 0
-      for (let b = 11; b >= 0; b--, put++) if ((at >> b) & 1) bytes[put >> 3] |= 128 >> (put & 7)
+      for (let b = SB - 1; b >= 0; b--, put++) if ((at >> b) & 1) bytes[put >> 3] |= 128 >> (put & 7)
     }
   }
   return { bytes, found }
@@ -846,8 +883,8 @@ function findStars(img, rule = STAR_RULE) {
  * colour's correction added (blue and red against the brightness, green keeping it), the stars.
  */
 function compose(cells, d, w, h, stars) {
-  const out = upsample(cells, W, H, w, h, 3), y = upsample(deblock(idct(d.y, DW, DH), DW, DH, d.qy), DW, DH, w, h, 1)
-  const b = upsample(deblock(idct(d.b, CW, CH), CW, CH, d.qc), CW, CH, w, h, 1), r = upsample(deblock(idct(d.r, CW, CH), CW, CH, d.qc), CW, CH, w, h, 1)
+  const out = upsample(cells, W, H, w, h, 3), y = upsample(lap(idct(d.y, DW, DH), DW, DH, UNLAP), DW, DH, w, h, 1)
+  const b = upsample(lap(idct(d.b, CW, CH), CW, CH, UNLAP), CW, CH, w, h, 1), r = upsample(lap(idct(d.r, CW, CH), CW, CH, UNLAP), CW, CH, w, h, 1)
   for (let i = 0; i < w * h; i++) {
     out[i * 3] += y[i] + r[i]
     out[i * 3 + 1] += y[i] - (0.2126 * r[i] + 0.0722 * b[i]) / 0.7152
@@ -874,8 +911,8 @@ const GLYPHS = {
   open: `<svg id="ccc-data" ShaderOnly="1" width="100%" height="100%" viewBox="0 0 ${GW} ${GH}" preserveAspectRatio="none" font-family="Malgun Gothic" font-size="${GP}">`,
   read: px => readGlyphs(px),
   // the symbols byte i to i + 3 span
-  okAt: (r, i) => { for (let k = Math.floor((i * 8) / 12); k <= Math.floor((i * 8 + 31) / 12); k++) if (!r.found[Math.min(k, 3 * GSL - 1)]) return false; return true },
-  headOk: (r, end) => { for (let k = 0; k * 12 < end; k++) if (!r.found[k]) return false; return true },
+  okAt: (r, i) => { for (let k = Math.floor((i * 8) / SB); k <= Math.floor((i * 8 + 31) / SB); k++) if (!r.found[Math.min(k, 3 * GSL - 1)]) return false; return true },
+  headOk: (r, end) => { for (let k = 0; k * SB < end; k++) if (!r.found[k]) return false; return true },
   keep: () => 1,
   misread: r => `${r.found.filter(f => !f).length} of ${3 * GSL} glyphs misread`,
 }
@@ -897,16 +934,34 @@ async function verify(svg, code, stars, way) {
 }
 
 /**
- * How hard the shader should sharpen this photo, in 128ths (1 to 255). The shader sharpens the finished photo by an
- * unsharp mask a brightness texel wide (crisp in photo.ts: c + k (c - the mean of its four neighbours)), then draws it
- * ZOOM deeper than the window with a bilinear read that puts back the fine brightness the read loses (sharpAt), which
- * sharpens too. The k that brings that drawn picture closest to the photo, by least squares over a 1920 x 1040 window,
- * differs by photo: measured 0.4 for a landscape photo and about 0.05 for a space photo, 0.42 dB better there than 0.4.
- * (Fitted without the read it came out 0.74 for the landscape photo, which measured 0.12 dB worse on screen.)
- * Drawings made before it hold 0, which the shader reads as 0.4.
+ * The photo as the window shows it with the picture shifted (ox, oy) pixels: drawn straight from the photo at the
+ * picture pass's zoom (twice the size, then each 2 x 2 averaged), 1920 x 1040 RGB. The fits below aim at it. Read back
+ * bilinearly from the photo at 1920 x 1080 instead, it came out soft, and the fits then favoured softness (the
+ * sharpening came out 0.41 for a landscape photo where this finds 0.77).
  */
-function sharpening(img, cells, d, stars) {
-  const w = 1920, h = 1080, t = w / DW, ZOOM = 1.035, ref = shrink(img, w, h, 2), c = compose(cells, d, w, h, stars)
+function zoomRef(img, ox, oy) {
+  const w = 1920, h = 1040, ZOOM = 1.035, ar = W / H
+  let sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height, sx = 0, sy = 0
+  if (sw / sh > ar) { sx = (sw - sh * ar) / 2; sw = sh * ar } else { sy = (sh - sw / ar) / 2; sh = sw / ar }
+  // window pixel X shows the picture (1920 x 1080) at (X - 960) / ZOOM + 960 + ox, Y at (Y - 520) / ZOOM + 540 + oy
+  const u = sw / 1920, v = sh / 1080, big = document.createElement('canvas'); big.width = w * 2; big.height = h * 2
+  const x = big.getContext('2d'); x.imageSmoothingQuality = 'high'
+  x.drawImage(img, sx + (960 - 960 / ZOOM + ox) * u, sy + (540 - 520 / ZOOM + oy) * v, (w / ZOOM) * u, (h / ZOOM) * v, 0, 0, big.width, big.height)
+  const src = x.getImageData(0, 0, big.width, big.height).data, out = new Float32Array(w * h * 3)
+  for (let Y = 0; Y < h; Y++) for (let X = 0; X < w; X++) for (let k = 0; k < 3; k++) {
+    const i = (Y * 2 * big.width + X * 2) * 4 + k
+    out[(Y * w + X) * 3 + k] = (src[i] + src[i + 4] + src[i + big.width * 4] + src[i + big.width * 4 + 4]) / 4
+  }
+  return out
+}
+/**
+ * The 1920 x 1040 window as the shader's picture pass draws the composed photo c (1920 x 1080), shifted (ox, oy)
+ * pixels: every point is a + k b for a sharpening k (crisp in photo.ts: c + k (c - the mean of its four neighbours),
+ * then read ZOOM deeper than the window, bilinearly, with the fine brightness the read loses put back: sharpAt);
+ * r is the photo as the window shows it there (zoomRef).
+ */
+function drawn(img, c, ox, oy) {
+  const w = 1920, h = 1080, WH = 1040, t = w / DW, ZOOM = 1.035
   const at = (f, n, x, y, k) => {
     x = Math.max(0, Math.min(w - 1.001, x)); y = Math.max(0, Math.min(h - 1.001, y))
     const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j
@@ -923,17 +978,49 @@ function sharpening(img, cells, d, stars) {
     }
     fine[y * w + x] = l
   }
-  // The window's points as the picture reads them: what it draws is a + k b, so the best k is a least-squares fit.
-  let num = 0, den = 0
-  for (let Y = 0.5; Y < 1040; Y += 2) for (let X = 0.5; X < w; X += 2) {
-    const qx = (X - w / 2) / ZOOM + w / 2 - 0.5, qy = (Y - 520) / ZOOM + h / 2 - 0.5, fx = qx - Math.floor(qx), fy = qy - Math.floor(qy)
+  const a = new Float32Array(w * WH * 3), b = new Float32Array(w * WH * 3)
+  for (let Y = 0; Y < WH; Y++) for (let X = 0; X < w; X++) {
+    const qx = (X + 0.5 - w / 2) / ZOOM + w / 2 - 0.5 + ox, qy = (Y + 0.5 - WH / 2) / ZOOM + h / 2 - 0.5 + oy, fx = qx - Math.floor(qx), fy = qy - Math.floor(qy)
     const back = at(fine, 1, qx, qy, 0) * (fx * (1 - fx) + fy * (1 - fy))
-    for (let k = 0; k < 3; k++) {
-      const here = at(c, 3, qx, qy, k), a = here + back, b = here - at(near, 3, qx, qy, k)
-      num += b * (at(ref, 3, qx, qy, k) - a); den += b * b
-    }
+    for (let k = 0; k < 3; k++) { const here = at(c, 3, qx, qy, k), o = (Y * w + X) * 3 + k; a[o] = here + back; b[o] = here - at(near, 3, qx, qy, k) }
   }
+  return { a, b, r: zoomRef(img, ox, oy), w, h: WH, zoom: ZOOM }
+}
+/**
+ * How hard the shader should sharpen this photo, in 128ths (1 to 255): the k that brings the drawn window (a + k b)
+ * closest to the photo as the window shows it, by least squares. It differs by photo (measured about 0.4 for a
+ * landscape photo fitted to the screen, less for a space photo). Drawings made before it hold 0, which the shader reads
+ * as 0.4.
+ */
+function sharpening(img, cells, d, stars) {
+  const { a, b, r } = drawn(img, compose(cells, d, 1920, 1080, stars), 0, 0)
+  let num = 0, den = 0
+  for (let i = 0; i < a.length; i++) { num += b[i] * (r[i] - a[i]); den += b[i] * b[i] }
   return Math.max(1, Math.min(255, Math.round((num / den) * 128)))
+}
+/**
+ * The brightness the blocks are to hold (R, changed in place), fitted to the screen: twice, the window is drawn from
+ * R as it stands (uncoded, sharpened 0.4; at four half-pixel shifts, since the picture moves with the pointer) and R
+ * moved by what the brightness on screen still misses, read back at each texel's place. It makes up for what the
+ * enlarging and the zoomed read lose, which sharpening alone cannot (measured +0.7 dB on a landscape photo with the
+ * lapped transform, against the photo drawn at the zoom).
+ */
+async function fitToScreen(img, cells, R, cb, cr, stars) {
+  const SHIFTS = [[0, 0], [0.5, 0.5], [0.5, 0], [0, 0.5]]
+  for (let turn = 0; turn < 2; turn++) {
+    const c = compose(cells, { y: fdct(lap(R, DW, DH, LAP), DW, DH), b: cb, r: cr }, 1920, 1080, stars), add = new Float32Array(DW * DH)
+    for (const [ox, oy] of SHIFTS) {
+      await pause()
+      const { a, b, r, w, h, zoom } = drawn(img, c, ox, oy), E = new Float32Array(w * h)
+      for (let i = 0; i < w * h; i++) for (let k = 0; k < 3; k++) E[i] += [0.2126, 0.7152, 0.0722][k] * (r[i * 3 + k] - Math.max(0, Math.min(255, a[i * 3 + k] + 0.4 * b[i * 3 + k])))
+      const at = (x, y) => { x = Math.max(0, Math.min(w - 1.001, x)); y = Math.max(0, Math.min(h - 1.001, y)); const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j; return (E[j * w + i] * (1 - fx) + E[j * w + i + 1] * fx) * (1 - fy) + (E[(j + 1) * w + i] * (1 - fx) + E[(j + 1) * w + i + 1] * fx) * fy }
+      for (let j = 0; j < DH; j++) for (let i = 0; i < DW; i++) {
+        const X = ((i + 0.5) * 1920 / DW - ox - 960) * zoom + 960 - 0.5, Y = ((j + 0.5) * 1080 / DH - oy - 540) * zoom + h / 2 - 0.5
+        if (X >= 0 && X < w && Y >= 0 && Y < h) add[j * DW + i] += at(X, Y) / SHIFTS.length
+      }
+    }
+    for (let i = 0; i < R.length; i++) R[i] += 0.8 * add[i]
+  }
 }
 
 /** The background for a loaded <img>: `{ svg, plain, ref, rec, report }`. */
@@ -954,8 +1041,11 @@ async function photoToBackground(img, way = BRAILLE, rule) {
   for (let i = 0; i < DW * DH; i++) R[i] = luma(fine, i) - luma(near, i)
   const fc = shrink(clean, CW, CH, 2), nc = upsample(cells, W, H, CW, CH, 3), B = new Float32Array(CW * CH), Rd = new Float32Array(CW * CH)
   for (let i = 0; i < CW * CH; i++) { const y1 = luma(fc, i), y0 = luma(nc, i); B[i] = fc[i * 3 + 2] - y1 - (nc[i * 3 + 2] - y0); Rd[i] = fc[i * 3] - y1 - (nc[i * 3] - y0) }
+  const cb = fdct(lap(B, CW, CH, LAP), CW, CH), cr = fdct(lap(Rd, CW, CH, LAP), CW, CH)
+  status('Fitting the detail to the screen…'); await pause()
+  await fitToScreen(img, cells, R, cb, cr, stars)
   status('Packing the detail…'); await pause()
-  const code = fitCodes(fdct(R, DW, DH), fdct(B, CW, CH), fdct(Rd, CW, CH), way.nbytes * 8 - starBits(stars.length))
+  const code = fitCodes(fdct(lap(R, DW, DH, LAP), DW, DH), cb, cr, way.nbytes * 8 - starBits(stars.length))
   const d = { qy: code.qy, qc: code.qc, y: code.ly.map(v => v * code.qy), b: code.lb.map(v => v * code.qc), r: code.lr.map(v => v * code.qc) }
   status('Fitting the sharpening…'); await pause()
   const sharp = sharpening(img, cells, d, stars)
