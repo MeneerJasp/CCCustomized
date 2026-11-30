@@ -1146,7 +1146,13 @@ const aim: Buffer = buffer({ size: [1920 / TILE, 1080 / TILE + 1], float: 32 }, 
       if (q.down > 0.5 && q.age < out.z) out = vec4(vec2(q.at), q.age, 1)
     }
   } else {
-    out = gull(p.cell.x - 2)
+    // In a loop as the tiles are, so both work out the same numbers: the compiler works a loop's fixed numbers out
+    // itself, exactly, and the graphics card the rest in 32-bit floats, and the hash's two answers came out unalike
+    // (the tiles listed gulls where none flew, and the flock went undrawn).
+    out = vec4(-1e5, 0, 1, 0)
+    for (let i = 0; i < MAX_BIRDS; i++) {
+      if (abs(p.cell.x - 2 - i) < 0.5) out = gull(i)
+    }
   }
   return out
 })
