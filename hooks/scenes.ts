@@ -47,7 +47,10 @@ export function plainPhoto(svg: string): string {
   const m = /<svg id="ccc-photo"[^>]*? viewBox="([^"]*)"[^>]*>([\s\S]*?)<\/svg>(?:<\/g>)?<svg id="ccc-data"/.exec(svg)
   if (!m) return svg
   const cells = (m[2] ?? '').replace('stdDeviation="0.3"', 'stdDeviation="0.6"')
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${m[1]}" preserveAspectRatio="xMidYMid slice">${cells}${OVER.exec(svg)?.[0] ?? ''}</svg>`
+  // Its moving layer, if any, held still: moving over the cells, it would have them redrawn every frame (a card in
+  // /customize took most of a core).
+  const over = OVER.exec(svg)?.[0].replace(/^<svg[^>]*>/, tag => `${tag}<style>*{animation:none!important}</style>`) ?? ''
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${m[1]}" preserveAspectRatio="xMidYMid slice">${cells}${over}</svg>`
 }
 
 // A converted photo's moving layer (birds crossing it, say): its last child, one <svg id="ccc-over"> with no svg inside.

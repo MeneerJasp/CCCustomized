@@ -115,9 +115,11 @@ test("a converted photo's moving layer plays over the photo on desktop, kept out
   const svgs = await ui.findAll({ type: 'Svg' })
   expect(svgs.map(s => s.props.source)).toEqual([PHOTO, `<svg xmlns="http://www.w3.org/2000/svg"${OVER_ATTRS}>${OVER_BODY}</svg>`])
   await ui.unmount()
-  // Where no shader plays, the layer stays in the one drawing, over the cells.
+  // Where no shader plays, the layer stays in the one drawing, over the cells, held still: moving, it would have the
+  // cells redrawn every frame.
   const phone = await $.ui.mount({ ...backdrop('ccc-custom'), surface: 'mobile' } as never)
-  expect((await phone.find({ type: 'Svg' }))?.props.source).toBe(PLAIN.replace(/<\/svg>$/, `<svg id="ccc-over"${OVER_ATTRS}>${OVER_BODY}</svg></svg>`))
+  const still = `<svg id="ccc-over"${OVER_ATTRS}><style>*{animation:none!important}</style>${OVER_BODY}</svg>`
+  expect((await phone.find({ type: 'Svg' }))?.props.source).toBe(PLAIN.replace(/<\/svg>$/, `${still}</svg>`))
   await phone.unmount()
 })
 
