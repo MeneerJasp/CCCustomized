@@ -576,7 +576,7 @@ const steps: Buffer = buffer({ size: [PW, PH], filter: 'nearest', once: true }, 
   const cover = t.y - level * 128
   // r: how far on (0 to 27); g: the cosines covered (1 to 16, 0 for 64), and 32 more where the code's bytes read back (coef then need not
   // read words for it); b, a: the level + 32768, high and low byte.
-  return vec4(max(t.x - pos, 0), (cover > 63.5 ? 0 : cover) + 32 * fineAt(pos), over(level, 256), level - over(level, 256) * 256) / 255
+  return vec4(vec4(max(t.x - pos, 0), (cover > 63.5 ? 0 : cover) + 32 * fineAt(pos), over(level, 256), level - over(level, 256) * 256) / 255)
 })
 
 /** Bit `pos`'s jump in a buffer of two bits a texel (the even bit's in x and y, the odd one's in z and w). */
@@ -625,7 +625,7 @@ function four(pos: number): vec2 {
  */
 const jump4: Buffer = buffer({ size: [PW, PH / 2], filter: 'nearest', once: true }, p => {
   const pos = (p.cell.y * PW + p.cell.x) * 2
-  return vec4(packed(four(pos), pos), packed(four(pos + 1), pos + 1)) / 255
+  return vec4(vec4(packed(four(pos), pos), packed(four(pos + 1), pos + 1)) / 255)
 })
 
 /** Sixteen codes on from bit `pos`. */
@@ -640,7 +640,7 @@ function sixteen(pos: number): vec2 {
 /** Sixteen codes on, two bits a texel, as how far (at most 16 x 27 bits: nine bits) and the cosines covered. */
 const jump16: Buffer = buffer({ size: [PW, PH / 2], filter: 'nearest', once: true }, p => {
   const pos = (p.cell.y * PW + p.cell.x) * 2
-  return vec4(packed(sixteen(pos), pos), packed(sixteen(pos + 1), pos + 1)) / 255
+  return vec4(vec4(packed(sixteen(pos), pos), packed(sixteen(pos + 1), pos + 1)) / 255)
 })
 
 /** One jump `j` of a block's walk `w`: taken while the cosines it passes stay at or before cosine k. */

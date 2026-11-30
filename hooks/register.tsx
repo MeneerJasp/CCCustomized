@@ -21,12 +21,14 @@ export const register: Register = on => {
     const done = await next(e)
     await startBlocks($).catch(error => $.ui.log(`cccustomized: blocks did not start: ${String(error)}`, { to: 'debug' }))
     await startTools($).catch(error => $.ui.log(`cccustomized: tools did not start: ${String(error)}`, { to: 'debug' }))
-    await startTheme($).catch(error => $.ui.log(`cccustomized: theme did not start: ${String(error)}`, { to: 'debug' }))
     await startSources($).catch(error => $.ui.log(`cccustomized: sources did not start: ${String(error)}`, { to: 'debug' }))
     await startDraw($).catch(error => $.ui.log(`cccustomized: dashboard did not start: ${String(error)}`, { to: 'debug' }))
     await startStudio($).catch(error => $.ui.log(`cccustomized: studio did not start: ${String(error)}`, { to: 'debug' }))
     await startStrip($).catch(error => $.ui.log(`cccustomized: strip did not start: ${String(error)}`, { to: 'debug' }))
     await refreshStatus($).catch(error => $.ui.log(`cccustomized: status did not start: ${String(error)}`, { to: 'debug' }))
+    // Last: a converted photo keeps the app busy drawing it and building its shader for about 10 s, and every call to
+    // the app waits meanwhile. Earlier, that wait landed in the steps above and the hook overran its 10 s budget.
+    await startTheme($).catch(error => $.ui.log(`cccustomized: theme did not start: ${String(error)}`, { to: 'debug' }))
     return done
   })
   registerTheme(on)
