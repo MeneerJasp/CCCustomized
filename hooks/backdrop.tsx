@@ -27,6 +27,16 @@ export function flockOf(svg: string): { birds: number; flockY?: number; flockH?:
   return { birds: Math.min(16, Number(m[1])), flockY: Number(m[2]), flockH: Number(m[3]), flockW: Number(m[4]), ink }
 }
 
+/** Where gulls fly over a photo whose drawing doesn't say (converted before the converter suggested a band): high, dark. */
+const SKY = '0.22 0.050 0.044 #1c1e24'
+
+/** The drawing with `birds` gulls (0 to 16) in its data-flock, keeping its band and colour, or SKY's when it has none. */
+export function withBirds(svg: string, birds: number): string {
+  const n = Math.max(0, Math.min(16, Math.round(birds)))
+  const own = /^(\s*<svg\b[^>]*?\sdata-flock=")\d+(?= )/i
+  return own.test(svg) ? svg.replace(own, `$1${n}`) : svg.replace(/^(\s*<svg\b)/i, `$1 data-flock="${n} ${SKY}"`)
+}
+
 /** The drawing with its motion taken out: Ultra low's still picture. */
 const still = (svg: string): string => svg.replace('<style>', '<style>*{animation:none!important}')
 

@@ -2,11 +2,12 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { BgGroup, Look, LookBackdrop, MyScene } from '../types'
+import { flockOf, withBirds } from './backdrop'
 import { cover } from './cover'
 import { loadLook } from './look'
 import { sceneKit } from './scene-kit'
 import { BACKGROUNDS, BG_GROUPS } from './scene-library'
-import { checkSceneSvg, plainPhoto } from './scenes'
+import { checkSceneSvg, isPhoto, plainPhoto } from './scenes'
 import { changeLook, chip, FOLDED_ROWS, note, offerPrompt, say } from './studio-state'
 
 // The Backgrounds side of the studio: No background, Add your own, the library as moving pictures, and My
@@ -28,6 +29,22 @@ const QUALITY: [string, string][] = [
 async function setQuality($: EngineInterface, id: string, level: number): Promise<void> {
   await update($, qualityAtom, all => ({ ...all, [id]: level }))
   await $.store.set('bgQuality', await read($, qualityAtom))
+}
+
+/** The Birds row for a photo: each choice's name, the gulls it sets, and the most gulls it stands for. */
+const BIRDS: [string, number, number][] = [
+  ['Off', 0, 0],
+  ['Few', 6, 7],
+  ['Flock', 12, 13],
+  ['Lots', 16, 16],
+]
+
+/** Gives a photo of My backgrounds that many gulls, kept with it in My backgrounds and shown now (Undo steps back). */
+async function setBirds($: EngineInterface, m: MyScene, birds: number): Promise<void> {
+  const svg = withBirds(m.svg, birds)
+  if (svg === m.svg) return
+  await $.store.set('myScenes', (await readMyScenes($)).map(x => (x.id === m.id ? { ...x, svg } : x)))
+  await applyBackdrop($, { scene: 'ccc-custom', name: m.name, svg }, m.name)
 }
 
 export const MAX_MY = 12
@@ -77,7 +94,9 @@ async function setGroup($: EngineInterface, group: BgGroup | 'mine'): Promise<vo
 /** Which card the stored background is: 'none', a library id or a My backgrounds id; null when none matches. */
 function currentCard(backdrop: LookBackdrop | undefined, mine: MyScene[]): string | null {
   if (backdrop === undefined) return 'none'
-  if ('scene' in backdrop) return backdrop.scene === 'ccc-custom' ? (mine.find(m => m.svg === backdrop.svg)?.id ?? null) : backdrop.scene.slice(4)
+  // A photo is the same card whatever its gulls, so Undo after a Birds change still finds it.
+  const drawing = (svg?: string) => (svg !== undefined && isPhoto(svg) ? withBirds(svg, 0) : svg)
+  if ('scene' in backdrop) return backdrop.scene === 'ccc-custom' ? (mine.find(m => drawing(m.svg) === drawing(backdrop.svg))?.id ?? null) : backdrop.scene.slice(4)
   const json = JSON.stringify(backdrop)
   return BACKGROUNDS.find(b => JSON.stringify(b.backdrop) === json)?.id ?? null
 }
@@ -188,6 +207,9 @@ export async function backgroundsView(
   // The quality row shows while a Live background is in use.
   const liveOn = BACKGROUNDS.find(b => b.id === current && b.group === 'live')
   const quality = liveOn ? ((await read($, qualityAtom))[liveOn.id] ?? 3) : 3
+  // The Birds row shows while a converted photo of My backgrounds is in use, where pictures are drawn.
+  const photoOn = opts.canDraw ? mine.find(m => m.id === current && isPhoto(m.svg)) : undefined
+  const birds = photoOn ? flockOf(photoOn.svg).birds : 0
   const chips: [BgGroup | 'mine', string][] = [...BG_GROUPS, ...(mine.length > 0 ? [['mine', 'My backgrounds'] as [BgGroup | 'mine', string]] : [])]
   const gallery = (
     <Box key="bg-gallery" flexDirection="column" gap={1}>
@@ -216,6 +238,24 @@ export async function backgroundsView(
             ))}
           </Box>
           <Text dimColor>{QUALITY[quality]?.[1]}</Text>
+        </Box>
+      )}
+      {photoOn && (
+        <Box key="bg-birds" flexDirection="column">
+          <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
+            <Text dimColor>Birds</Text>
+            {BIRDS.map(([label, count, most], i) => (
+              <Button
+                key={`bg-birds:${count}`}
+                label={label}
+                {...chip(birds <= most && birds > (BIRDS[i - 1]?.[2] ?? -1))}
+                onPress={() => setBirds($, photoOn, count)}
+              />
+            ))}
+          </Box>
+          <Text dimColor>
+            {birds > 0 ? 'Gulls fly across your photo, near and far. They veer away from your mouse and climb when you click.' : 'Add gulls flying across your photo.'}
+          </Text>
         </Box>
       )}
       {rows.map((row, r) => (

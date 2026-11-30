@@ -1,5 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
+import { withBirds } from '../hooks/backdrop'
 import { BACKGROUNDS } from '../hooks/scene-library'
 import { SCENES } from '../hooks/scenes'
 import type { Look } from '../types'
@@ -140,6 +141,36 @@ test("a converted photo's card shows the photo alone, without the strip only its
   expect(sources).not.toContain(photo)
   await ui.press({ key: 'bg:my-1' })
   expect(backdropOf(stored)).toMatchObject({ scene: 'ccc-custom', svg: photo })
+  await ui.unmount()
+})
+
+test('a photo in use shows a Birds row: a choice gives it gulls, kept in My backgrounds, and Undo still finds its card', async ($, on) => {
+  const photo = `<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" viewBox="0 0 320 200"><rect width="320" height="200" fill="#336699"/></svg><svg id="ccc-data" viewBox="0 0 255 10"><rect width="255" height="10"/></svg></svg>`
+  const { stored } = world(on, { myScenes: [{ id: 'my-1', name: 'Harbour', svg: photo }], look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Harbour', svg: photo } } })
+  await start($)
+  const ui = await openBackgrounds($)
+  expect((await ui.find({ key: 'bg-birds:0' }))?.props).toMatchObject({ variant: 'secondary' })
+  await ui.press({ key: 'bg-birds:12' })
+  const flocked = photo.replace('<svg xmlns', '<svg data-flock="12 0.22 0.050 0.044 #1c1e24" xmlns')
+  expect(backdropOf(stored)).toMatchObject({ scene: 'ccc-custom', svg: flocked })
+  expect(stored.myScenes).toEqual([{ id: 'my-1', name: 'Harbour', svg: flocked }])
+  expect((await ui.find({ key: 'bg-birds:12' }))?.props).toMatchObject({ variant: 'secondary' })
+  expect(await ui.find({ text: /veer away from your mouse/ })).toBeDefined()
+  await ui.press({ key: 'undo' })
+  expect(backdropOf(stored)).toMatchObject({ svg: photo })
+  expect((await ui.find({ key: 'bg:my-1' }))?.text).toContain('✓')
+  await ui.unmount()
+})
+
+test("Birds keeps a photo's own band and colour, and shows only for photos", async ($, on) => {
+  const own = `<svg data-flock="15 0.31 0.045 0.044 #050525" xmlns="http://www.w3.org/2000/svg">`
+  expect(withBirds(`${own}</svg>`, 6)).toBe(`${own.replace('"15 ', '"6 ')}</svg>`)
+  expect(withBirds(`${own}</svg>`, 40)).toBe(`${own.replace('"15 ', '"16 ')}</svg>`)
+  world(on, { myScenes: [{ id: 'my-1', name: 'Mine', svg: CUSTOM }], look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Mine', svg: CUSTOM } } })
+  await start($)
+  const ui = await openBackgrounds($)
+  expect(await ui.find({ key: 'bg:my-1' })).toBeDefined()
+  expect(await ui.find({ key: 'bg-birds:0' })).toBeUndefined()
   await ui.unmount()
 })
 

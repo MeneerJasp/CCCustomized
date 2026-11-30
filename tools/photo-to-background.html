@@ -293,7 +293,7 @@ const soft = cells => plain(cells).replace(`stdDeviation="${SIGMA}"`, 'stdDeviat
  * `[whole]` only in the HTML one) draws the shader's copy sharp, so it reads each cell's colour exactly; read through the
  * blur, cells came out a little off their neighbours and showed as squares.
  */
-const assemble = (cells, rows, open = BRAILLE.open) => `<svg xmlns="http://www.w3.org/2000/svg"><style>[Whole]:not([whole]) g{filter:none}[shaderonly]{display:none}[whole]{transform-origin:100% 0;transform:scale(${+(1 / PF).toFixed(4)})}</style>` +
+const assemble = (cells, rows, open = BRAILLE.open, sky = '') => `<svg xmlns="http://www.w3.org/2000/svg"${sky}><style>[Whole]:not([whole]) g{filter:none}[shaderonly]{display:none}[whole]{transform-origin:100% 0;transform:scale(${+(1 / PF).toFixed(4)})}</style>` +
   `<g Whole="1"><svg id="ccc-photo" x="${100 - PF * 100}%" width="${PF * 100}%" height="${PF * 100}%" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${cells}</svg></g>` +
   `${open}${rows}</svg></svg>`
 
@@ -1124,6 +1124,38 @@ function seedOf(rgb) {
   return '#' + toRgb(0.66, c * Math.cos(h), c * Math.sin(h)).map(v => v.toString(16).padStart(2, '0')).join('')
 }
 
+/**
+ * Where gulls would fly over the photo, as the root's data-flock with no birds yet (CCCustomized's Birds choice in
+ * /customize sets how many): the calmest band in the upper half (least change from pixel to pixel, so open sky
+ * rather than mountains or roofs, a little in favour of higher), and a colour that shows against it: dark on a light
+ * sky, light on a dark one.
+ */
+function skyOf(rgb) {
+  const L = new Float32Array(RW * RH)
+  for (let i = 0; i < RW * RH; i++) L[i] = luma(rgb, i) / 255
+  const busy = new Float32Array(RH)
+  for (let y = 0; y < RH - 1; y++) {
+    let s = 0
+    for (let x = 0; x < RW - 1; x++) s += Math.abs(L[y * RW + x] - L[y * RW + x + 1]) + Math.abs(L[y * RW + x] - L[(y + 1) * RW + x])
+    busy[y] = s / (RW - 1)
+  }
+  const HALF = 0.05, rows = Math.round(2 * HALF * RH)
+  let best = 0.25, least = Infinity
+  for (let c = 0.1; c <= 0.5; c += 0.01) {
+    const top = Math.round((c - HALF) * RH)
+    let s = 0
+    for (let y = top; y < top + rows; y++) s += busy[y]
+    const cost = (s / rows + 0.002) * (1 + 0.6 * c)
+    if (cost < least) { least = cost; best = c }
+  }
+  let r = 0, g = 0, b = 0, n = 0
+  const top = Math.round((best - HALF) * RH)
+  for (let y = top; y < top + rows; y++) for (let x = 0; x < RW; x++) { const i = (y * RW + x) * 3; r += rgb[i]; g += rgb[i + 1]; b += rgb[i + 2]; n++ }
+  const [l, a, bb] = toLab(r / n, g / n, b / n)
+  const ink = l > 0.45 ? toRgb(l * 0.28, a * 0.3, bb * 0.3) : toRgb(Math.min(0.93, l + 0.5), a * 0.4, bb * 0.4)
+  return ` data-flock="0 ${best.toFixed(2)} ${HALF.toFixed(3)} 0.044 #${ink.map(v => v.toString(16).padStart(2, '0')).join('')}"`
+}
+
 /** The background for a loaded <img>: `{ svg, plain, ref, rec, seed, report }`. */
 async function photoToBackground(img, way = BRAILLE, rule) {
   status('Finding the stars…'); await pause()
@@ -1132,10 +1164,10 @@ async function photoToBackground(img, way = BRAILLE, rule) {
   const id = new ImageData(found.w, found.h)
   for (let i = 0; i < found.w * found.h; i++) { for (let c = 0; c < 3; c++) id.data[i * 4 + c] = Math.round(found.px[i * 3 + c]); id.data[i * 4 + 3] = 255 }
   clean.getContext('2d').putImageData(id, 0, 0)
-  const ref = shrink(img, RW, RH, 2)
+  const ref = shrink(img, RW, RH, 2), sky = skyOf(ref)
   if (way === GLYPHS) { status('Picking the glyphs…'); await pause(); await glyphAlphabet() }
   // The rows' length is the same whatever their bytes: the cells get the rest.
-  const best = await bestCells(clean, BUDGET - assemble('', way.rows(new Uint8Array(way.nbytes)), way.open).length)
+  const best = await bestCells(clean, BUDGET - assemble('', way.rows(new Uint8Array(way.nbytes)), way.open, sky).length)
   status('Working out what the cells miss…'); await pause()
   const cells = toneCells(cellColours(best))
   const fine = shrink(clean, DW, DH, 2), near = upsample(cells, W, H, DW, DH, 3), R = new Float32Array(DW * DH)
@@ -1150,7 +1182,7 @@ async function photoToBackground(img, way = BRAILLE, rule) {
   const d = { qy: code.qy, qc: code.qc, y: code.ly.map(v => v * code.qy), b: code.lb.map(v => v * code.qc), r: code.lr.map(v => v * code.qc) }
   status('Fitting the sharpening…'); await pause()
   const sharp = sharpening(img, cells, d, stars)
-  const svg = assemble(best.cells, way.rows(pack(code, stars, sharp, way).bytes), way.open)
+  const svg = assemble(best.cells, way.rows(pack(code, stars, sharp, way).bytes), way.open, sky)
   if (svg.length > BUDGET) throw new Error('The drawing came out too long.')
   status('Checking the drawing reads back…'); await pause()
   const notes = await verify(svg, code, stars, way)
