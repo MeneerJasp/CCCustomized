@@ -46,7 +46,7 @@ There is nothing else to set up. New chats have `/customize` right away. A chat 
   - On the terminal, VS Code and the phone app, cards show colour blocks instead of pictures, and you press a theme's name to apply it.
 - **The theme strip**, above the message box: your current theme (✓), then favourites, recent themes and the rest, as many as fit. **‹ ›** page through them and a chip applies its theme (Undo works for it too). **All themes** puts `/customize` in the message box: press Enter to open the studio. **✕** hides the strip, and **More → Theme strip** in the studio brings it back.
 - **`/blocks`** shows or hides the blocks dashboard. (Claude Code has a `/dashboard` of its own.)
-- **Edit layout** (on the dashboard) shows every place and what's in it. Select a block, then press a place, or drag it (desktop and terminal). Arrangements are 1, 2 or 3 columns, List, or Free. Each block can be small, medium or wide, kept per project, or removed.
+- **Edit layout** (on the dashboard) shows every place and what's in it. Select a block, then press a place, or drag it (desktop and terminal): while you drag, the other blocks make room where it would land and the place under the pointer lights up. Click a block in the drag area to select it, and the arrow keys move it. Arrangements are 1, 2 or 3 columns, List, or Free. Each block can be small, medium or wide, kept per project, or removed.
 
 ### Blocks
 

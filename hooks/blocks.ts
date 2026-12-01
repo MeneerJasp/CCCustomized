@@ -1,4 +1,4 @@
-import { atom, update } from 'claude-code'
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { Block, BlockData, BlockLayoutKind, Layout, Place, Source } from '../types'
@@ -167,11 +167,19 @@ async function saveLayout($: EngineInterface, layout: Layout): Promise<void> {
   await refreshStatus($)
 }
 
-/** Applies one layout edit (a press or a drag) and saves it. */
+/**
+ * Applies one layout edit (a press or a drag) and saves it. The dashboard shows it at once from this session's
+ * copy: each store call takes up to a second, so waiting for the save made every drop and press lag. The save
+ * then applies the edit to the stored layout (another session may have changed it) and shows that.
+ */
 export async function changeLayout($: EngineInterface, action: unknown): Promise<Result<Layout>> {
+  const shown = applyLayoutAction(await read($, layoutAtom), action, await read($, blocksAtom))
+  if (shown.ok) await update($, layoutAtom, () => shown.value)
   const blocks = loadBlocks(await $.store.get('blocks'))
-  const changed = applyLayoutAction(validateLayout(await $.store.get('layout'), blocks), action, blocks)
+  const stored = validateLayout(await $.store.get('layout'), blocks)
+  const changed = applyLayoutAction(stored, action, blocks)
   if (changed.ok) await saveLayout($, changed.value)
+  else if (shown.ok) await update($, layoutAtom, () => stored)
   return changed
 }
 

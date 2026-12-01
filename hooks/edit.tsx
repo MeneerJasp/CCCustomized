@@ -1,4 +1,4 @@
-import { atom, update } from 'claude-code'
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, RenderSurface } from 'claude-code'
 
 import type { Arrangement, Block, Layout, LayoutAction, Place, Size } from '../types'
@@ -10,6 +10,7 @@ import { ARRANGEMENTS, defaultFree, FLOAT, PLACES, SIZES } from './layout'
 
 const editingAtom = atom({ plugin: 'cccustomized', key: 'editing' } as const, false)
 const selectedAtom = atom({ plugin: 'cccustomized', key: 'selected' } as const, null as string | null)
+const blocksAtom = atom({ plugin: 'cccustomized', key: 'blocks' } as const, [] as Block[], { shape: 'blocks-1' })
 
 export const PLACE_NAMES: Record<Place, string> = {
   dashboard: 'Sidebar',
@@ -91,7 +92,7 @@ export function editView(
           </Button>
         ))}
       </Box>
-      {canDrag && <Text dimColor>Or drag a block onto a place, or onto another block to reorder:</Text>}
+      {canDrag && <Text dimColor>Or drag a block onto a place or among the others; click one to select it, then the arrow keys move it:</Text>}
       {canDrag && (
         <Client
           key="layout"
@@ -103,6 +104,7 @@ export function editView(
             place: layout.place,
             free: layout.free,
             columns,
+            selected,
           }}
         />
       )}
@@ -149,14 +151,15 @@ export function editView(
 }
 
 // What a drag may change. A post is code's word, not the person's: it is checked like any input, and
-// it can never remove a block (only the Remove button can).
+// it can never remove a block (only the Remove button can). A click on a tile selects it.
 const DRAG_KINDS = new Set(['place', 'move', 'reorder'])
 
 export function registerEdit(on: On): void {
   on('ui.message', async ($, e, next) => {
     if (e.element !== 'layout') return next(e)
-    const kind = (e.data as { kind?: unknown } | null)?.kind
+    const { kind, id } = (typeof e.data === 'object' && e.data !== null ? e.data : {}) as { kind?: unknown; id?: unknown }
     if (typeof kind === 'string' && DRAG_KINDS.has(kind)) await editLayout($, e.data as LayoutAction)
+    if (kind === 'select' && typeof id === 'string' && (await read($, blocksAtom)).some(b => b.id === id)) await select($, id)
     return {}
   }).catch(() => ({}))
 }
