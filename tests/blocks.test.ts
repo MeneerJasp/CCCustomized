@@ -73,7 +73,7 @@ test('oversized and malformed content is refused with the field named', () => {
     [stat('Bad ID!'), 'id'],
     [stat('a', { title: 'x'.repeat(65) }), 'title'],
     [stat('a', { layout: 'pie' }), 'layout'],
-    [stat('a', { source: 'weather' }), 'source'],
+    [stat('a', { source: 'stocks' }), 'source'],
     [stat('a', { source: 'context', data: { value: '1' } }), 'data'],
     [stat('a', { color: 'red' }), 'color'],
   ]

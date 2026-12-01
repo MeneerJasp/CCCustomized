@@ -3,6 +3,7 @@ import type { EngineInterface, On, SessionMessage, Timer } from 'claude-code'
 
 import type { SourceValues, Trends } from '../types'
 import { pushHistory } from './context-card'
+import { syncWeather } from './forecast'
 import { pushReading } from './spark'
 import { refreshStatus } from './status'
 
@@ -88,6 +89,8 @@ async function countToolUses($: EngineInterface, after: string | null): Promise<
 export async function refreshSources($: EngineInterface): Promise<void> {
   const prev = await read($, valuesAtom)
   const fresh = await readSources($, prev.tools)
+  // The weather is checked on its own timer (forecast.ts): kept as it was.
+  if (prev.weather !== undefined) fresh.weather = prev.weather
   await update($, valuesAtom, () => fresh)
   const percent = fresh.context?.percent
   if (percent !== undefined) await update($, historyAtom, history => pushHistory(history, percent))
@@ -104,9 +107,10 @@ async function tick($: EngineInterface): Promise<void> {
   await refreshStatus($)
 }
 
-/** Runs the one-minute clock only while some block shows the clock. Call after blocks change. */
+/** Runs the one-minute clock only while some block shows the clock, and the weather's checks only while one shows that. Call after blocks change. */
 export async function syncClock($: EngineInterface): Promise<void> {
   const blocks = await $.store.get('blocks')
+  syncWeather($, blocks)
   const wanted = Array.isArray(blocks) && blocks.some(b => typeof b === 'object' && b !== null && (b as { source?: unknown }).source === 'clock')
   if (wanted && clockTimer === undefined) clockTimer = $.clock.every(60_000, () => void tick($))
   if (!wanted && clockTimer !== undefined) {

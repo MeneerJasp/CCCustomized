@@ -52,7 +52,7 @@ export type MyScene = { id: string; name: string; svg: string; phone?: string }
 
 export type Place = 'dashboard' | 'float' | 'band' | 'status'
 export type BlockLayoutKind = 'stat' | 'list' | 'progress' | 'text'
-export type Source = 'context' | 'limits' | 'cost' | 'model' | 'branch' | 'turns' | 'tools' | 'clock' | 'manual'
+export type Source = 'context' | 'limits' | 'cost' | 'model' | 'branch' | 'turns' | 'tools' | 'clock' | 'weather' | 'manual'
 
 export type BlockData = { value?: string; label?: string; items?: string[]; progress?: number; text?: string }
 
@@ -91,6 +91,9 @@ export type LayoutAction =
 /** Running totals after each refresh, newest last, the last 13: the dashboard draws what each turn added. */
 export type Trends = { cost: number[]; tools: number[] }
 
+/** The weather now and today in the weather block's town (°C, percent chance of rain), from Open-Meteo. */
+export type WeatherNow = { place: string; temp: number; code: number; day: boolean; high?: number; low?: number; rain?: number }
+
 export type SourceValues = {
   context?: { percent?: number; tokens?: number; window: number }
   limits?: { kind: string; percentUsed: number; resetsAt?: string }[]
@@ -100,6 +103,8 @@ export type SourceValues = {
   turns?: number
   tools: number
   clock: number
+  /** Null: no town is set for it. */
+  weather?: WeatherNow | null
 }
 
 export type Others = { plugin: string; args: JsonRecord } | null

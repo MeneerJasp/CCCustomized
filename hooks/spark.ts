@@ -97,3 +97,70 @@ export function clockSvg(ms: number, accent: string): string {
     `<circle cx="${c}" cy="${c}" r="2.4" fill="${accent}"/></svg>`
   )
 }
+
+export const SKY = 44
+export type Sky = 'clear' | 'partly' | 'cloudy' | 'fog' | 'rain' | 'snow' | 'thunder'
+
+/** A cloud of three puffs on a flat base, `w` wide with its base's top at y. */
+const cloud = (x: number, y: number, w: number, cls: string) =>
+  `<g class="${cls}"><circle cx="${x + w * 0.3}" cy="${y}" r="${w * 0.2}"/><circle cx="${x + w * 0.55}" cy="${y - w * 0.1}" r="${w * 0.27}"/>` +
+  `<circle cx="${x + w * 0.78}" cy="${y + w * 0.02}" r="${w * 0.17}"/><rect x="${x + w * 0.1}" y="${y}" width="${w * 0.8}" height="${w * 0.2}" rx="${w * 0.1}"/></g>`
+
+/** The sun, its rays turning slowly. */
+const sunAt = (x: number, y: number, r: number) =>
+  `<g class="cc-m cc-rays" style="transform-origin:${x}px ${y}px">` +
+  Array.from({ length: 8 }, (_, i) => {
+    const a = (i * Math.PI) / 4
+    return `<line x1="${(x + (r + 2.5) * Math.cos(a)).toFixed(1)}" y1="${(y + (r + 2.5) * Math.sin(a)).toFixed(1)}" x2="${(x + (r + 5.5) * Math.cos(a)).toFixed(1)}" y2="${(y + (r + 5.5) * Math.sin(a)).toFixed(1)}"/>`
+  }).join('') +
+  `</g><circle cx="${x}" cy="${y}" r="${r}" fill="#F5B83D"/>`
+
+/** A crescent moon, lit on its left. */
+const moonAt = (x: number, y: number, r: number) =>
+  `<path class="cc-moon" d="M${x} ${y - r}A${r} ${r} 0 0 0 ${x} ${y + r}A${(r * 0.55).toFixed(1)} ${r} 0 0 1 ${x} ${y - r}Z"/>`
+
+/** Things falling from under a cloud: rain as short slanted lines, snow as dots; each starts at its own time. */
+const falling = (snow: boolean) =>
+  [10, 19, 28]
+    .map((x, i) =>
+      snow
+        ? `<circle class="cc-m cc-flake" cx="${x + 4}" cy="31" r="1.6" style="animation-delay:-${(i * 0.8).toFixed(1)}s"/>`
+        : `<line class="cc-m cc-drop" x1="${x + 4}" y1="30" x2="${x + 2.5}" y2="34" style="animation-delay:-${(i * 0.33).toFixed(2)}s"/>`,
+    )
+    .join('')
+
+/**
+ * The weather as a small picture: sun or moon, clouds, rain, snow, fog or a storm, each moving a little (rays turning,
+ * clouds drifting, rain and snow falling, a flash of lightning) and still where less motion is asked for.
+ */
+export function skySvg(sky: Sky, day: boolean): string {
+  const body =
+    sky === 'clear'
+      ? day
+        ? sunAt(22, 22, 8)
+        : moonAt(24, 22, 10) + '<circle class="cc-m cc-star" cx="10" cy="12" r="1.2"/><circle class="cc-m cc-star" cx="35" cy="32" r="1" style="animation-delay:-1.3s"/>'
+      : sky === 'partly'
+        ? (day ? sunAt(16, 15, 6.5) : moonAt(17, 15, 7.5)) + `<g class="cc-m cc-float">${cloud(10, 25, 30, 'cc-cl')}</g>`
+        : sky === 'fog'
+          ? `<g class="cc-m cc-float">${cloud(8, 17, 28, 'cc-cl2')}</g>` +
+            [27, 32, 37].map((y, i) => `<line class="cc-m cc-fog" x1="${8 + i * 2}" y1="${y}" x2="${34 + i * 2}" y2="${y}" style="animation-delay:-${i * 2}s"/>`).join('')
+          : sky === 'cloudy'
+            ? `<g class="cc-m cc-float">${cloud(4, 18, 24, 'cc-cl2')}</g><g class="cc-m cc-float" style="animation-delay:-3s">${cloud(12, 25, 28, 'cc-cl')}</g>`
+            : (sky === 'thunder' ? '<polygon class="cc-m cc-bolt" points="23,24 17,33 21,33 18,41 27,30 23,30 26,24" fill="#F5B83D"/>' : falling(sky === 'snow')) +
+              `<g class="cc-m cc-float">${cloud(6, 17, 32, sky === 'thunder' ? 'cc-cl2' : 'cc-cl')}</g>`
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${SKY}" height="${SKY}" viewBox="0 0 ${SKY} ${SKY}">` +
+    `<style>.cc-cl{fill:#d6d4cd}.cc-cl2{fill:#8f8d87}.cc-moon{fill:#e8e4d8}.cc-star{fill:#e8e4d8}.cc-fog{stroke:#a19f99}` +
+    `@media (prefers-color-scheme: light){.cc-cl{fill:#b9b7b0}.cc-cl2{fill:#8a8882}.cc-moon{fill:#a7a18e}.cc-star{fill:#a7a18e}.cc-fog{stroke:#8a8882}}` +
+    `.cc-rays line{stroke:#F5B83D;stroke-width:2;stroke-linecap:round}.cc-rays{animation:cc-turn 40s linear infinite}` +
+    `@keyframes cc-turn{to{transform:rotate(360deg)}}.cc-float{animation:cc-drift 7s ease-in-out infinite}` +
+    `@keyframes cc-drift{50%{transform:translateX(2.5px)}}.cc-fog{stroke-width:2.2;stroke-linecap:round;animation:cc-drift 6s ease-in-out infinite}` +
+    `.cc-drop{stroke:#5aa9e6;stroke-width:1.8;stroke-linecap:round;animation:cc-fall 1s linear infinite}` +
+    `@keyframes cc-fall{from{transform:translate(1px,-4px);opacity:0}30%{opacity:1}to{transform:translate(-2px,7px);opacity:0}}` +
+    `.cc-flake{fill:#9cc8ef;animation:cc-snow 2.4s linear infinite}` +
+    `@keyframes cc-snow{from{transform:translate(0,-4px);opacity:0}25%{opacity:1}50%{transform:translate(1.5px,2px)}to{transform:translate(-1px,9px);opacity:0}}` +
+    `.cc-bolt{animation:cc-flash 3.2s linear infinite}@keyframes cc-flash{0%,84%,100%{opacity:.3}86%,91%{opacity:1}}` +
+    `.cc-star{animation:cc-twinkle 2.6s ease-in-out infinite}@keyframes cc-twinkle{50%{opacity:.25}}${MOTION}</style>` +
+    `${body}</svg>`
+  )
+}

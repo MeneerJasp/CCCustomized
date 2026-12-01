@@ -4,9 +4,9 @@ import type { EngineInterface, On } from 'claude-code'
 import type { Block, BlockData, Layout, Look, Place, SourceValues, Trends } from '../types'
 import { contextAlt, contextCardSvg, contextStatus, STYLES } from './context-card'
 import { editView, setEditing } from './edit'
-import { blockSummary, dataFor } from './format'
+import { blockSummary, dataFor, skyOf, townName } from './format'
 import { clampFree, DASHBOARD, DEFAULT_LAYOUT, defaultFree, FLOAT, stackFree } from './layout'
-import { accentOf, barsSvg, BARS_H, BARS_W, CLOCK, clockSvg, steps } from './spark'
+import { accentOf, barsSvg, BARS_H, BARS_W, CLOCK, clockSvg, SKY, skySvg, steps } from './spark'
 import { stripView } from './strip'
 
 const blocksAtom = atom({ plugin: 'cccustomized', key: 'blocks' } as const, [] as Block[], { shape: 'blocks-1' })
@@ -195,6 +195,18 @@ function inside(el: El, block: Block, view: View, pictures: boolean, narrow: boo
         label: v.clock > 0 ? dayWords(v.clock) : s.label,
         picture: pictures && v.clock > 0 && <Svg source={clockSvg(v.clock, view.accent)} alt={`A clock at ${s.value}.`} width={CLOCK} height={CLOCK} />,
       })
+    case 'weather': {
+      const w = v.weather
+      if (!w) return stat({ value: '—', label: w === null ? 'Which town? /weather town Oslo' : 'Checking the weather…' })
+      const { words, sky } = skyOf(w.code)
+      const today = [w.high !== undefined && `H ${Math.round(w.high)}°`, w.low !== undefined && `L ${Math.round(w.low)}°`, w.rain !== undefined && `${Math.round(w.rain)}% rain`]
+      return stat({
+        value: `${Math.round(w.temp)}°`,
+        label: `${words} · ${townName(w.place)}`,
+        note: today.filter(Boolean).join(' · '),
+        picture: pictures && <Svg source={skySvg(sky, w.day)} alt={`${words}.`} width={SKY} height={SKY} />,
+      })
+    }
     case 'manual':
       break
     default:

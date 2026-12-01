@@ -15,7 +15,7 @@ export const MAX_PER_MOD = 8
 export const MAX_PROJECTS = 50
 const ID = /^[a-z0-9-]{1,32}$/
 const KINDS: readonly BlockLayoutKind[] = ['stat', 'list', 'progress', 'text']
-const SOURCES: readonly Source[] = ['context', 'limits', 'cost', 'model', 'branch', 'turns', 'tools', 'clock', 'manual']
+const SOURCES: readonly Source[] = ['context', 'limits', 'cost', 'model', 'branch', 'turns', 'tools', 'clock', 'weather', 'manual']
 const FIELDS = ['id', 'title', 'layout', 'source', 'data', 'perProject', 'owner', 'updatedAt']
 
 const blocksAtom = atom({ plugin: 'cccustomized', key: 'blocks' } as const, [] as Block[], { shape: 'blocks-1' })

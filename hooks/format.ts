@@ -1,7 +1,46 @@
 import type { Block, BlockData, Source, SourceValues } from '../types'
 
+import type { Sky } from './spark'
+
 const LIMIT_NAMES: Record<string, string> = { five_hour: '5h', seven_day: '7d', spend_limit: 'spend' }
 const pad = (n: number) => String(n).padStart(2, '0')
+
+// The weather codes Open-Meteo gives (WMO), in words and as the kind of sky the weather block draws.
+const SKIES: [number[], string, Sky][] = [
+  [[0], 'Clear', 'clear'],
+  [[1], 'Mainly clear', 'clear'],
+  [[2], 'Partly cloudy', 'partly'],
+  [[3], 'Overcast', 'cloudy'],
+  [[45, 48], 'Fog', 'fog'],
+  [[51], 'Light drizzle', 'rain'],
+  [[53], 'Drizzle', 'rain'],
+  [[55], 'Heavy drizzle', 'rain'],
+  [[56, 57], 'Freezing drizzle', 'rain'],
+  [[61], 'Light rain', 'rain'],
+  [[63], 'Rain', 'rain'],
+  [[65], 'Heavy rain', 'rain'],
+  [[66, 67], 'Freezing rain', 'rain'],
+  [[71], 'Light snow', 'snow'],
+  [[73], 'Snow', 'snow'],
+  [[75], 'Heavy snow', 'snow'],
+  [[77], 'Snow grains', 'snow'],
+  [[80], 'Light showers', 'rain'],
+  [[81], 'Showers', 'rain'],
+  [[82], 'Heavy showers', 'rain'],
+  [[85], 'Light snow showers', 'snow'],
+  [[86], 'Snow showers', 'snow'],
+  [[95], 'Thunderstorm', 'thunder'],
+  [[96, 99], 'Thunderstorm with hail', 'thunder'],
+]
+
+/** A weather code in words, and its kind of sky; an unknown code reads as cloudy. */
+export function skyOf(code: number): { words: string; sky: Sky } {
+  const found = SKIES.find(([codes]) => codes.includes(code))
+  return found ? { words: found[1], sky: found[2] } : { words: 'Cloudy', sky: 'cloudy' }
+}
+
+/** The town's name without its country: "Oslo". */
+export const townName = (place: string): string => place.split(',')[0] ?? place
 
 /** A built-in source as the words a block shows: its value, its label, and a 0–1 fill where it has one. */
 export function formatSource(source: Source, v: SourceValues): { value: string; label: string; progress?: number } {
@@ -25,6 +64,12 @@ export function formatSource(source: Source, v: SourceValues): { value: string; 
       return { value: v.turns === undefined ? '—' : String(v.turns), label: 'turns' }
     case 'tools':
       return { value: String(v.tools), label: 'tool calls' }
+    case 'weather': {
+      const w = v.weather
+      if (w === null) return { value: '—', label: 'weather: /weather town <name>' }
+      if (w === undefined) return { value: '—', label: 'weather' }
+      return { value: `${Math.round(w.temp)}°`, label: `${skyOf(w.code).words.toLowerCase()} in ${townName(w.place)}` }
+    }
     case 'clock': {
       const d = new Date(v.clock)
       return { value: `${pad(d.getHours())}:${pad(d.getMinutes())}`, label: 'time' }

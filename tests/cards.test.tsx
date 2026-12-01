@@ -2,8 +2,9 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { contextCardSvg } from '../hooks/context-card'
 import { resetsIn } from '../hooks/draw'
+import { skyOf } from '../hooks/format'
 import { checkSceneSvg } from '../hooks/scenes'
-import { accentOf, APP_ACCENT, barsSvg, clockSvg, pushReading, steps } from '../hooks/spark'
+import { accentOf, APP_ACCENT, barsSvg, clockSvg, pushReading, skySvg, steps } from '../hooks/spark'
 import { start, stat, world } from './helpers'
 
 // The dashboard's cards: large numbers, the pictures beside them, and how they move when a value changes.
@@ -103,4 +104,67 @@ test('a reset time in words', () => {
   expect(resetsIn(new Date(now + 4 * 86_400_000).toISOString(), now)).toBe('resets in 4d')
   expect(resetsIn(undefined, now)).toBeUndefined()
   expect(resetsIn('soon', now)).toBeUndefined()
+})
+
+/** A pretend Open-Meteo: Oslo for any place search, and the forecast's answer as the real service gives it. */
+const forecastService = (on: Parameters<typeof world>[0]) => {
+  const asked: string[] = []
+  on('http.fetch', (_, e) => {
+    const url = String((e as { url: string }).url)
+    asked.push(url)
+    const body = url.includes('geocoding')
+      ? { results: [{ name: 'Oslo', latitude: 59.91, longitude: 10.75, country: 'Norway' }] }
+      : {
+          current: { time: '2026-12-01T12:15', temperature_2m: 8.0, weather_code: 3, is_day: 1 },
+          daily: { time: ['2026-12-01'], temperature_2m_max: [8.0], temperature_2m_min: [6.6], precipitation_probability_max: [100] },
+        }
+    return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify(body) } } as never
+  })
+  return asked
+}
+
+test('the weather block shows the weather now and today in its town, with a picture where pictures draw', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.UTC(2026, 11, 1, 12) })
+  const asked = forecastService(on)
+  world(on, { blocks: [block('wx', { title: 'Weather', source: 'weather', data: undefined })], auto: { home: { name: 'Oslo, Norway', lat: 59.91, lon: 10.75 } } })
+  await start($)
+  // Checked soon after the start, not during it.
+  expect(asked).toEqual([])
+  await clock.advance(3_000)
+  expect(asked[0]).toContain('latitude=59.91&longitude=10.75')
+  const desktop = await $.ui.mount(pane('desktop'))
+  expect(await desktop.find({ text: /^8°$/ })).toBeDefined()
+  expect(await desktop.find({ text: /^Overcast · Oslo$/ })).toBeDefined()
+  expect(await desktop.find({ text: /^H 8° · L 7° · 100% rain$/ })).toBeDefined()
+  expect((await desktop.find({ type: 'Svg' }))?.props.alt).toBe('Overcast.')
+  await desktop.unmount()
+  const terminal = await $.ui.mount(pane('terminal'))
+  expect(await terminal.find({ text: /^8°$/ })).toBeDefined()
+  expect(await terminal.find({ type: 'Svg' })).toBeUndefined()
+  await terminal.unmount()
+  // Then every 20 minutes.
+  await clock.advance(20 * 60_000)
+  expect(asked.length).toBe(2)
+})
+
+test('with no town the weather block asks for one, and /weather town sets it at once', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.UTC(2026, 11, 1, 12) })
+  forecastService(on)
+  const { stored } = world(on, { blocks: [block('wx', { title: 'Weather', source: 'weather', data: undefined })] })
+  await start($)
+  await clock.advance(3_000)
+  const ui = await $.ui.mount(pane('desktop'))
+  expect(await ui.find({ text: /Which town\? \/weather town Oslo/ })).toBeDefined()
+  const said = await $.command.run({ command: 'weather', args: 'town Oslo', origin: { kind: 'person' }, presentation: { isFullscreen: true, columns: 120 } } as never)
+  expect((said as { text?: string }).text).toContain('The weather block shows Oslo, Norway')
+  expect(stored.auto).toEqual({ home: { name: 'Oslo, Norway', lat: 59.91, lon: 10.75 } })
+  expect(await ui.find({ text: /^8°$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('weather codes read as words and a kind of sky, each sky a pure vector picture by day and by night', () => {
+  expect([0, 2, 3, 45, 63, 75, 95, 1234].map(code => skyOf(code).words)).toEqual(['Clear', 'Partly cloudy', 'Overcast', 'Fog', 'Rain', 'Heavy snow', 'Thunderstorm', 'Cloudy'])
+  for (const sky of ['clear', 'partly', 'cloudy', 'fog', 'rain', 'snow', 'thunder'] as const) {
+    for (const day of [true, false]) expect({ sky, day, problem: checkSceneSvg(skySvg(sky, day)) }).toEqual({ sky, day, problem: null })
+  }
 })

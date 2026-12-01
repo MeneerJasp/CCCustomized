@@ -69,7 +69,7 @@ Actions:
 - {"action":"remove","id":"..."}
 
 Block: { id: 1–32 of a-z 0-9 -, title: ≤64 chars, layout: stat | list | progress | text, source, data?, perProject? }
-- source: context (context-window fill), limits (5-hour and weekly usage), cost (session cost), model, branch (git), turns, tools (tool calls this session), clock (updates each minute), or manual (content you supply).
+- source: context (context-window fill), limits (5-hour and weekly usage), cost (session cost), model, branch (git), turns, tools (tool calls this session), clock (updates each minute), weather (the weather now and today in the person's town, every 20 minutes; they set the town with /weather town <name>), or manual (content you supply).
 - data (manual only): stat {value ≤64, label ≤64}; list {items: ≤20 × ≤200 chars}; progress {progress 0–1, label}; text {text: Markdown ≤2000 chars}.
 - perProject: true keeps a manual block's data separately for each project folder (for example open PRs per repository).
 At most ${MAX_BLOCKS} blocks. To fill a manual block, gather the information with your normal tools first, then set_data.`

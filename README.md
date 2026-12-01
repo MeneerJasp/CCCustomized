@@ -29,7 +29,7 @@ There is nothing else to set up. New chats have `/customize` right away. A chat 
 - **Ask Claude.** "Use the Fjord theme", "make a theme from teal", "give me the aurora background", "add a block with my weekly usage in the status line", "put my open PRs for this repo in the dashboard", "make D:\Pictures\harbour.jpg my background", "add fireflies to my background", "switch back to my harbour background".
 - **Instant commands** change things at once, without a turn for Claude (nothing to wait for, no usage spent, and they run even while Claude is busy):
   - **`/bg <name>`** puts on a background, yours or any from the gallery, by its name or the start of it; **`/bg off`** takes it off; **`/bg shuffle day`**, **`/bg shuffle chat`** or **`/bg shuffle off`**; **`/bg glow on|off`**; **`/bg sun Oslo`** for day and night in your town (**`/bg sun on`** uses your real-weather town, **`/bg sun off`** stops it). `/bg` alone lists yours.
-  - **`/weather heavy snow`** (rain, snow, petals, fireflies, embers or mist, with light or heavy, and working for only while Claude works), **`/weather heavy`** to change only how much, **`/weather off`**, and **`/weather real Oslo`** for the weather outside in your town (**`/weather real off`** stops it).
+  - **`/weather heavy snow`** (rain, snow, petals, fireflies, embers or mist, with light or heavy, and working for only while Claude works), **`/weather heavy`** to change only how much, **`/weather off`**, and **`/weather real Oslo`** for the weather outside in your town (**`/weather real off`** stops it). **`/weather town Oslo`** sets the town the weather block shows; without one it shows the real-weather or day-and-night town.
   - **`/birds lots`** (off, few, flock, lots or a number up to 16).
   - **`/look rainy evening`** puts on a look or a theme by name; **`/look here`** keeps the look in use for this folder (see below) and **`/look here off`** forgets it.
 - **`/customize`** opens the Theme studio as its own block in the conversation:
@@ -59,11 +59,12 @@ There is nothing else to set up. New chats have `/customize` right away. A chat 
 | Git branch | `branch` |
 | Turns and tool calls this session | `turns`, `tools` |
 | Clock (updates each minute) | `clock` |
+| Weather now and today in your town (°C, every 20 minutes) | `weather` |
 | Anything Claude or a code block fills in | `manual` |
 
 A manual block marked **per project** keeps its content separately for each project folder (for example, open PRs per repository). Blocks show as a number, a list, a progress bar or text.
 
-In the desktop app, the phone app and VS Code each block is a card with its number large. Cost and tool calls get bars of what each turn added, the clock a face whose hands turn, usage limits a bar each with when they reset, and the context ring sweeps on from where it was. The pictures take your look's accent colour, and they hold still when your system asks for reduced motion. The terminal shows the same cards as text.
+In the desktop app, the phone app and VS Code each block is a card with its number large. Cost and tool calls get bars of what each turn added, the clock a face whose hands turn, the weather a small moving picture of the sky with today's high, low and chance of rain, usage limits a bar each with when they reset, and the context ring sweeps on from where it was. The pictures take your look's accent colour, and they hold still when your system asks for reduced motion. The terminal shows the same cards as text.
 
 Examples Claude can start from (it gets these from the tools):
 
@@ -94,7 +95,7 @@ Only one theme can be active in the app at a time, so CCCustomized shares:
 
 ## Security and privacy
 
-- CCCustomized reads no files except a background drawing Claude names for it (an `.svg`, such as a converted photo, and the phone drawing beside it, checked like any drawing); it runs no commands and calls no AI model. It uses the network only while you have real weather on (`/weather real <town>`): it sends the town's name to Open-Meteo's free place search once, then the town's coordinates to Open-Meteo's forecast every 20 minutes for the weather there now. Day and night (`/bg sun <town>`) sends only the town's name to that place search, once; the sun after that is worked out on your computer. No account, key or anything else about you is sent; `/weather real off` stops it. Otherwise it only uses the app's theme, display, storage, and read-only session information (usage, model, branch, turns).
+- CCCustomized reads no files except a background drawing Claude names for it (an `.svg`, such as a converted photo, and the phone drawing beside it, checked like any drawing); it runs no commands and calls no AI model. It uses the network only while you have real weather on (`/weather real <town>`): it sends the town's name to Open-Meteo's free place search once, then the town's coordinates to Open-Meteo's forecast every 20 minutes for the weather there now. Day and night (`/bg sun <town>`) sends only the town's name to that place search, once; the sun after that is worked out on your computer. A weather block sends the town's coordinates to Open-Meteo's forecast every 20 minutes, and only while you have one. No account, key or anything else about you is sent; `/weather real off` stops it. Otherwise it only uses the app's theme, display, storage, and read-only session information (usage, model, branch, turns).
 - When you ask for a photo background on Windows, Claude runs the photo helper ([`tools/photo-server.ps1`](tools/photo-server.ps1)). It shows your photo and the converter page to Claude's browser pane on your own computer only (localhost, behind a random address), writes the drawing beside the photo and stops. Nothing is uploaded.
 - Everything from outside (Claude, code blocks, saved settings) is checked before it is used. Bad values are refused with a message naming the field, and your current look stays.
 - Custom background drawings must be pure vector drawings: no images, scripts, links or embedded fonts. The app checks them again before drawing.
@@ -102,7 +103,7 @@ Only one theme can be active in the app at a time, so CCCustomized shares:
 
 ## Speed
 
-The look is applied once when a session starts and once when you change it. Block information refreshes at the end of each turn. The only timers are the clock block's, once a minute and only while a clock block exists, real weather's, every 20 minutes and only while it is on, and day and night's, every 2 minutes and only while it is on (it works the sun out, with no network). Nothing else polls in the background. The glow while Claude waits for you costs a Live background up to about 6% of its frame time on a slow graphics card, and nothing measurable on a fast one. Day and night costs a photo nothing by day; around sunset and at night about 0.4 ms of each frame on a fast card, and a slow one draws the photo up to about 7% softer.
+The look is applied once when a session starts and once when you change it. Block information refreshes at the end of each turn. The only timers are the clock block's, once a minute and only while a clock block exists, real weather's, every 20 minutes and only while it is on, day and night's, every 2 minutes and only while it is on (it works the sun out, with no network), and the weather block's, every 20 minutes and only while one exists. Nothing else polls in the background. The glow while Claude waits for you costs a Live background up to about 6% of its frame time on a slow graphics card, and nothing measurable on a fast one. Day and night costs a photo nothing by day; around sunset and at night about 0.4 ms of each frame on a fast card, and a slow one draws the photo up to about 7% softer.
 
 ## Development
 

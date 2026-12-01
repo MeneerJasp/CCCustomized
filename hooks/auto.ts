@@ -38,6 +38,8 @@ export type Auto = {
   glow?: false
   /** Where the sun is that a photo follows (day and night); absent, it is off. */
   sun?: Place
+  /** The weather block's own town (forecast.ts); absent, it shows real weather's or day and night's. */
+  home?: Place
 }
 
 /** At most this many folders keep a look; the oldest gives way. */
@@ -77,6 +79,10 @@ export async function readAuto($: EngineInterface): Promise<Auto> {
   const p = raw.sun
   if (isObj(p) && typeof p.name === 'string' && [p.lat, p.lon].every(n => typeof n === 'number' && Number.isFinite(n))) {
     auto.sun = { name: p.name, lat: p.lat as number, lon: p.lon as number }
+  }
+  const h = raw.home
+  if (isObj(h) && typeof h.name === 'string' && [h.lat, h.lon].every(n => typeof n === 'number' && Number.isFinite(n))) {
+    auto.home = { name: h.name, lat: h.lat as number, lon: h.lon as number }
   }
   return auto
 }

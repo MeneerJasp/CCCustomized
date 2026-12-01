@@ -9,6 +9,7 @@ import { THEMES } from './library'
 import { LOOKS } from './looks'
 import { readMyScenes, sceneOf } from './mine'
 import { BACKGROUNDS } from './scene-library'
+import { refreshWeather, setHome } from './forecast'
 import { applyRef, changeLook, readStudio, say } from './studio-state'
 import type { ApplyResult } from './theme'
 
@@ -17,7 +18,7 @@ import type { ApplyResult } from './theme'
 
 const COMMANDS = [
   { name: 'bg', description: 'Put on a background by name, take it off, or shuffle', argumentHint: '[name | off | shuffle day|chat|off | glow on|off | sun <town>|on|off]' },
-  { name: 'weather', description: 'Weather on your photo, or the real weather in your town', argumentHint: '[rain|snow|petals|fireflies|embers|mist [light|heavy] [working] | off | real <town>]' },
+  { name: 'weather', description: 'Weather on your photo, or the real weather in your town', argumentHint: '[rain|snow|petals|fireflies|embers|mist [light|heavy] [working] | off | real <town> | town <town>]' },
   { name: 'birds', description: 'Gulls flying over your photo', argumentHint: '[off | few | flock | lots | 0-16]' },
   { name: 'look', description: 'Put on a look or theme by name, or keep this look for this folder', argumentHint: '[name | here | here off]' },
 ] as const
@@ -67,7 +68,9 @@ async function bg($: EngineInterface, args: string): Promise<string> {
       const sun = (await readAuto($)).sun
       return sun ? `Your photo follows the sun in ${sun.name}. /bg sun off stops it.` : 'Which town? /bg sun Oslo, for example: your photo then follows the sun there. /bg sun on uses your real-weather town.'
     }
-    return setSun($, rest === 'off' ? null : rest === 'on' ? undefined : more.join(' '))
+    const said = await setSun($, rest === 'off' ? null : rest === 'on' ? undefined : more.join(' '))
+    await refreshWeather($)
+    return said
   }
   const options = [
     ...mine.map(m => ({ names: [m.name, m.id], name: m.name, backdrop: sceneOf(m) })),
@@ -84,10 +87,20 @@ const ADJUST = ['light', 'heavy', 'normal', 'working', 'always']
 async function weather($: EngineInterface, args: string): Promise<string> {
   const list = args.toLowerCase().split(/\s+/).filter(Boolean)
   const town = (await readAuto($)).town
+  if (list[0] === 'town') {
+    const place = args.trim().slice(4).trim()
+    if (place === '') {
+      const home = (await readAuto($)).home
+      return home ? `The weather block shows ${home.name}. /weather town off forgets it.` : 'Which town? /weather town Oslo, for example, for the weather block.'
+    }
+    return setHome($, /^(off|none|forget)$/i.test(place) ? null : place)
+  }
   if (list[0] === 'real') {
     const place = args.trim().slice(4).trim()
     if (place === '') return town ? `Your photos show the weather in ${town.name}: ${weatherWords(town.fx)} now. /weather real off stops it.` : 'Which town? /weather real Oslo, for example.'
-    return setTown($, /^(off|none|stop)$/i.test(place) ? null : place)
+    const said = await setTown($, /^(off|none|stop)$/i.test(place) ? null : place)
+    await refreshWeather($)
+    return said
   }
   const photo = await photoInUse($)
   const now = photo ? weatherSpec(photo.svg) : undefined
