@@ -1,0 +1,13 @@
+{
+  "name": "cccustomized",
+  "owner": {
+    "name": "MeneerJasp"
+  },
+  "plugins": [
+    {
+      "name": "cccustomized",
+      "source": "./"
+    }
+  ],
+  "description": "CCCustomized: restyle the Claude app and add dashboard blocks."
+}

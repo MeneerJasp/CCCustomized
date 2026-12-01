@@ -1,0 +1,9 @@
+{
+  "name": "cccustomized",
+  "version": "0.1.0",
+  "description": "Restyle the Claude app and add dashboard blocks.",
+  "types": "./types/index.d.ts",
+  "author": {
+    "name": "MeneerJasp"
+  }
+}
