@@ -200,6 +200,14 @@ test('Claude can put a background of My backgrounds back by id or name, with wea
   expect(stored.look).toEqual(before)
 })
 
+test('Claude can ask for heavy or light weather, and weather only while it works', async ($, on) => {
+  const photo = '<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" viewBox="0 0 320 200"><rect width="320" height="200" fill="#336699"/></svg><svg id="ccc-data" viewBox="0 0 255 10"><rect width="255" height="10"/></svg></svg>'
+  const { stored } = engine(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Harbour', svg: photo } }, myScenes: [{ id: 'my-1', name: 'Harbour', svg: photo }] })
+  await start($)
+  await $.tool.call({ tool: 'mcp__cccustomized__look', action: 'set', merge: true, look: { v: 1, backdrop: { weather: 'heavy rain working' } } } as never)
+  expect((stored.look as Look).backdrop).toMatchObject({ svg: withWeather(photo, { kind: 'rain', amount: 'heavy', working: true }) })
+})
+
 test('weather needs a converted photo', async ($, on) => {
   const { stored } = engine(on, { look: { v: 1, backdrop: { scene: 'ccc-live-tide' } } })
   await start($)

@@ -48,8 +48,8 @@ const SKY = NONE + 1
 // The flock (backdrop.tsx reads it off the drawing): how many birds; the middle of the band they fly in and its half
 // height, as fractions of the photo's height from the top; the largest wingspan, as a fraction of its width; their
 // colour in 10 bits, red 3, green 4, blue 3 (the app rounds a value to about 1024 steps of its range, so 0xRRGGBB came
-// out as 0xRR0000). None for any other photo. Then its weather, fx (see weather). Eight values, the most a shader has.
-const v = values({ q: [0, 4], busy: [0, 1], birds: [0, MAX_BIRDS], flockY: [0, 1], flockH: [0, 0.5], flockW: [0, 0.2], ink: [0, 1023], fx: [0, 15] })
+// out as 0xRR0000). None for any other photo. Then its weather, fx (see sort). Eight values, the most a shader has.
+const v = values({ q: [0, 4], busy: [0, 1], birds: [0, MAX_BIRDS], flockY: [0, 1], flockH: [0, 0.5], flockW: [0, 0.2], ink: [0, 1023], fx: [0, 63] })
 
 // Must match tools/photo-to-background.html: the literals below. Everything else is worked out from them, as the
 // converter does, so a change of grid cannot leave a stale offset behind (one did: the coefficients read from the
@@ -1157,26 +1157,41 @@ function flight(i: number): { at: vec4; pose: vec4 } {
   return { at: here ? vec4(x, y, max(s, 1), 0.45 * (1 - depth)) : vec4(-1e5, 0, 1, 0), pose: here ? pose : vec4(0, 0, 0.42, 0) }
 }
 
+/**
+ * The weather, from fx (backdrop.tsx weatherOf): its kind, 1 rain, 2 snow, 3 petals, 4 fireflies, 5 embers or 6 mist,
+ * plus 6 for a light amount or 12 for a heavy one, plus 18 if it comes only while Claude works. sort is the kind, how
+ * the amount (0 as usual, 1 light, 2 heavy) and working 1 for only while Claude works.
+ */
+const sort = (): number => v.fx - 6 * floor((v.fx - 0.5) / 6)
+const how = (): number => floor((v.fx - 0.5) / 6) - 3 * floor((v.fx - 0.5) / 18)
+const working = (): number => floor((v.fx - 0.5) / 18)
+
 /** For the weather (see weather): rain's number, snow's, petals', fireflies' or embers'. */
 const pick = (rain: number, snow: number, petals: number, fireflies: number, embers: number): number =>
-  v.fx < 1.5 ? rain : v.fx < 2.5 ? snow : v.fx < 3.5 ? petals : v.fx < 4.5 ? fireflies : embers
+  sort() < 1.5 ? rain : sort() < 2.5 ? snow : sort() < 3.5 ? petals : sort() < 4.5 ? fireflies : embers
 
 /**
  * The weather's numbers this frame, aim's texel SKY + `k`, worked out once here rather than at every pixel (see fall):
  * 0 a near cell's width and height and a near one's half width and half height (photo pixels); 1 its speed across and
- * down (pixels a second), how far it sways and how many cells hold one; 2 how far past its size it reaches (its glow),
- * how opaque it is, how bright it glows and how soft its edge is; 3 1 for rain, petals, fireflies or embers; 4 its
- * colour; 5 to 7 where each layer's grid has drifted (near to far), wrapped after 256 cells so the numbers stay small.
+ * down (pixels a second), how far it sways and how many cells hold one (none for mist); 2 how far past its size it
+ * reaches (its glow), how opaque it is, how bright it glows and how soft its edge is; 3 1 for rain, petals, fireflies or
+ * embers; 4 its colour, and how thick the mist is (none but for mist); 5 to 7 where each layer's grid has drifted (near
+ * to far), wrapped after 256 cells so the numbers stay small. More comes while Claude works; weather that comes only
+ * while Claude works follows `busy`, which the app eases, so it sets in and clears gently.
  */
 function sky(k: number): vec4 {
   const size = vec4(pick(30, 70, 150, 150, 90), pick(170, 70, 150, 150, 90), pick(0.9, 3.2, 9, 3.4, 2.6), pick(30, 3.2, 5.5, 3.4, 2.6))
-  const move = vec4(pick(-90, 16, 55, 0, 8), pick(1500, 65, 70, 0, -60), pick(0, 13, 30, 24, 12), pick(0.5, 0.5, 0.35, 0.5, 0.45))
+  const amount = how() < 0.5 ? 1 : how() < 1.5 ? 0.45 : 1.9
+  const shown = working() > 0.5 ? v.busy : 1
+  const share = min(0.95, pick(0.5, 0.5, 0.35, 0.5, 0.45) * amount * (1 + 0.35 * v.busy)) * shown * (sort() < 5.5 ? 1 : 0)
+  const move = vec4(pick(-90, 16, 55, 0, 8), pick(1500, 65, 70, 0, -60), pick(0, 13, 30, 24, 12), share)
   const depth = k < 5.5 ? 1 : k < 6.5 ? 0.62 : 0.38
   const span = vec2(vec2(size.xy) * (depth * 256))
   const drift = vec2(vec2(fract(vec2(vec2(move.xy) * (depth * time * (1 - still))) / span)) * span - (k - 5) * 41)
   const kind = vec4(pick(1, 1, 1, 4, 4), pick(0.3, 0.9, 0.95, 0, 0), pick(0, 0, 0, 1.3, 1.5), pick(1, 2, 1, 1, 1))
-  const is = vec4(v.fx < 1.5 ? 1 : 0, v.fx > 2.5 && v.fx < 3.5 ? 1 : 0, v.fx > 3.5 && v.fx < 4.5 ? 1 : 0, v.fx > 4.5 ? 1 : 0)
-  const col = vec4(pick(0.8, 1, 1, 0.86, 1), pick(0.86, 1, 0.8, 1, 0.62), pick(0.95, 1, 0.88, 0.42, 0.26), 0)
+  const is = vec4(sort() < 1.5 ? 1 : 0, sort() > 2.5 && sort() < 3.5 ? 1 : 0, sort() > 3.5 && sort() < 4.5 ? 1 : 0, sort() > 4.5 && sort() < 5.5 ? 1 : 0)
+  const mist = sort() > 5.5 ? 0.5 * (how() < 0.5 ? 1 : how() < 1.5 ? 0.6 : 1.5) * (1 + 0.2 * v.busy) * shown : 0
+  const col = vec4(pick(0.8, 1, 1, 0.86, 1), pick(0.86, 1, 0.8, 1, 0.62), pick(0.95, 1, 0.88, 0.42, 0.26), mist)
   return k < 0.5 ? size : k < 1.5 ? move : k < 2.5 ? kind : k < 3.5 ? is : k < 4.5 ? col : vec4(drift, 0, 0)
 }
 
@@ -1323,7 +1338,7 @@ function fall(at: vec2, depth: number, seed: number, t: number, size: vec4, move
   const d2 = dot(e, e)
   const solid = clamp(0.5 + (1 - d2) * (0.5 * min(r.x, r.y) / kind.w), 0, 1)
   const glow = max(1 / (1 + 2 * d2) - 0.03, 0)
-  const on = step(h, move.w * (1 + 0.35 * v.busy))
+  const on = h < move.w ? 1 : 0
   // Fireflies blink, low over the ground; embers flicker, thick near the bottom and thinning as they rise.
   const f = sin(t * (0.7 + 8 * is.w) * (1 + 0.6 * h3) + 6.2832 * h2)
   const down = at.y / 1080
@@ -1344,9 +1359,10 @@ function smooth(p: vec2): number {
 
 /**
  * The weather over the photo at `uv`, from the drawing's data-weather (backdrop.tsx weatherOf passes it as fx): 1
- * rain, 2 snow, 3 petals, 4 fireflies, 5 embers, 6 mist. Three layers of falling things, near to far, or mist drifting
- * low over the ground. The pointer (`a`, aim's texel 0) parts it, and it moves with the photo's own ripple. More falls
- * while Claude works. Still under Reduce Motion. Drawn over the photo and its gulls.
+ * rain, 2 snow, 3 petals, 4 fireflies, 5 embers, 6 mist (see sort for its amount, and weather only while Claude works).
+ * Three layers of falling things, near to far, or mist drifting low over the ground. The pointer (`a`, aim's texel 0)
+ * parts it, and it moves with the photo's own ripple. More falls while Claude works. Still under Reduce Motion. Drawn
+ * over the photo and its gulls.
  */
 function weather(uv: vec2, base: vec3, a: vec4): vec3 {
   const t = time * (1 - still)
@@ -1357,7 +1373,8 @@ function weather(uv: vec2, base: vec3, a: vec4): vec3 {
   const move = aim.at(vec2(SKY + 1, 0))
   const kind = aim.at(vec2(SKY + 2, 0))
   const is = aim.at(vec2(SKY + 3, 0))
-  const col = vec3(aim.at(vec2(SKY + 4, 0)).rgb)
+  const tint = aim.at(vec2(SKY + 4, 0))
+  const col = vec3(tint.rgb)
   const near = fall(at, 1, 0, t, size, move, kind, is, aim.at(vec2(SKY + 5, 0)))
   const middle = fall(at, 0.62, 1, t, size, move, kind, is, aim.at(vec2(SKY + 6, 0)))
   const far = fall(at, 0.38, 2, t, size, move, kind, is, aim.at(vec2(SKY + 7, 0)))
@@ -1365,8 +1382,8 @@ function weather(uv: vec2, base: vec3, a: vec4): vec3 {
   const lit = vec3(mix(base, col, cover) + col * (near.y + middle.y + far.y))
   // Mist: one smooth noise drifting across, warped by a slow wave so it doesn't look like a grid.
   const p = vec2(at.x / 420 + fract((t * 0.02) / 64) * 64, at.y / 230 + 0.6 * sin(at.x / 300 + t * 0.07))
-  const fog = smoothstep(0.3, 0.85, smooth(p)) * smoothstep(0.2, 0.95, at.y / 1080) * 0.5 * (1 + 0.2 * v.busy)
-  return vec3(clamp(vec3(v.fx > 5.5 ? mix(base, vec3(0.78, 0.8, 0.84), fog) : lit), vec3(0), vec3(1)))
+  const fog = smoothstep(0.3, 0.85, smooth(p)) * smoothstep(0.2, 0.95, at.y / 1080) * tint.w
+  return vec3(clamp(vec3(mix(lit, vec3(0.78, 0.8, 0.84), fog)), vec3(0), vec3(1)))
 }
 
 export default shader({

@@ -41,16 +41,40 @@ export function withBirds(svg: string, birds: number): string {
 export const WEATHERS = ['rain', 'snow', 'petals', 'fireflies', 'embers', 'mist'] as const
 export type Weather = (typeof WEATHERS)[number]
 
-/** A converted photo's weather, from its root's data-weather, as the shader numbers it (1 rain to 6 mist); 0 none. */
-export function weatherOf(svg: string): number {
-  const m = /^\s*<svg\b[^>]*?\sdata-weather="([a-z]+)"/i.exec(svg)
-  return m ? WEATHERS.indexOf((m[1] ?? '').toLowerCase() as Weather) + 1 : 0
+/** A photo's weather: what falls, how much (absent: as usual), and whether it comes only while Claude works. */
+export type WeatherSpec = { kind: Weather; amount?: 'light' | 'heavy'; working?: boolean }
+
+/** Weather from words such as "heavy snow" or "rain working", in any order; none unless one of them is a kind. */
+export function parseWeather(text: string): WeatherSpec | undefined {
+  const words = text.toLowerCase().split(/\s+/)
+  const kind = WEATHERS.find(w => words.includes(w))
+  if (kind === undefined) return undefined
+  const amount = words.includes('light') ? 'light' : words.includes('heavy') ? 'heavy' : undefined
+  return { kind, ...(amount ? { amount } : {}), ...(words.includes('working') ? { working: true } : {}) }
 }
 
-/** The drawing with `weather` in its data-weather, or with none. */
-export function withWeather(svg: string, weather: Weather | undefined): string {
+/** A converted photo's weather, from its root's data-weather ("snow", "rain heavy working"); none without. */
+export function weatherSpec(svg: string): WeatherSpec | undefined {
+  const m = /^\s*<svg\b[^>]*?\sdata-weather="([a-z ]+)"/i.exec(svg)
+  return m ? parseWeather(m[1] ?? '') : undefined
+}
+
+/**
+ * The weather as the photo shader numbers it (see sort in shaders/photo.ts): its kind, 1 rain to 6 mist, plus 6 when
+ * light or 12 when heavy, plus 18 when it comes only while Claude works; 0 none.
+ */
+export function weatherOf(svg: string): number {
+  const w = weatherSpec(svg)
+  return w ? WEATHERS.indexOf(w.kind) + 1 + (w.amount === 'light' ? 6 : w.amount === 'heavy' ? 12 : 0) + (w.working ? 18 : 0) : 0
+}
+
+/** The drawing with `weather` (a kind, or a kind with its amount and when) in its data-weather, or with none. */
+export function withWeather(svg: string, weather: WeatherSpec | Weather | undefined): string {
   const bare = svg.replace(/^(\s*<svg\b[^>]*?)\sdata-weather="[^"]*"/i, '$1')
-  return weather ? bare.replace(/^(\s*<svg\b)/i, `$1 data-weather="${weather}"`) : bare
+  const w = typeof weather === 'string' ? { kind: weather } : weather
+  if (w === undefined) return bare
+  const words = [w.kind, w.amount, w.working ? 'working' : undefined].filter(Boolean).join(' ')
+  return bare.replace(/^(\s*<svg\b)/i, `$1 data-weather="${words}"`)
 }
 
 /** The drawing with its motion taken out: Ultra low's still picture. */

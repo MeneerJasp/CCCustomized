@@ -10,8 +10,7 @@ import { loadLook, mergeLook, validateLook } from './look'
 import { FAMILIES, FAMILY_NAMES, THEMES } from './library'
 import { applyRef, changeLook, lookFor, readStudio } from './studio-state'
 import { keepMyScene, readMyScenes } from './backgrounds'
-import type { Weather } from './backdrop'
-import { WEATHERS, withBirds, withWeather } from './backdrop'
+import { parseWeather, WEATHERS, withBirds, withWeather } from './backdrop'
 import { BACKGROUNDS } from './scene-library'
 import { isPhoto, MAX_SVG } from './scenes'
 import { applyAndSave, applyLook, type ApplyResult, controlledBy } from './theme'
@@ -43,12 +42,12 @@ Look fields (all optional except v):
 - seed: "#rrggbb", a whole theme (both modes) made from that one colour. Use preset or seed, not both; colors then fine-tunes on top.
 - colors: { label, roles: {accent,danger,success,warning,pro: "#rrggbb"}, light|dark: { anchors: {surface-0..surface-3, text-primary, text-secondary, text-muted: "#rrggbb"}, git: {added,removed,modified,merged,closed,conflicting,draft} }, only: light|dark, codeTheme: {light,dark}, contrast: "more" }. surface-0 is the page and the darkest surface in both modes; text-primary needs strong contrast or Desktop won't paint the palette.
 - backdrop: exactly one of {color}, {gradient}, {vector}, or {scene, glass: {blur 0–64, opacity 0–1, tint "#rrggbb"} | false}. scene: a library scene (${BACKGROUNDS.filter(b => 'scene' in b.backdrop).map(b => b.id).join(', ')}, as ccc-<id>) or ccc-custom.
-- To make the person a background ("make me an animated background of ..."): scene "ccc-custom", name (a few words), svg: pure vector SVG (max 131072 chars; no images, scripts, links, url() except url(#id), fonts or data), viewBox with preserveAspectRatio="xMidYMid slice", slow CSS animation (10 s or more a cycle, nothing flashing) in its own <style>, a light version via @media (prefers-color-scheme: light), finished-looking when still, subjects off the centre and the bottom. It is kept in their My backgrounds; backdrop {mine: id} puts one back. A photo file: the cccustomized photo-background skill converts it to an .svg; give that path as svgFile in place of svg (this tool reads it; never read or paste it), with a name. A photo can have weather and gulls: backdrop {weather: ${WEATHERS.join('|')}|none, birds: 0–16} (alone, they change the photo in use). Videos cannot be shown: redraw what they show as vector shapes.
+- To make the person a background ("make me an animated background of ..."): scene "ccc-custom", name (a few words), svg: pure vector SVG (max 131072 chars; no images, scripts, links, url() except url(#id), fonts or data), viewBox with preserveAspectRatio="xMidYMid slice", slow CSS animation (10 s or more a cycle, nothing flashing) in its own <style>, a light version via @media (prefers-color-scheme: light), finished-looking when still, subjects off the centre and the bottom. It is kept in their My backgrounds; backdrop {mine: id} puts one back. A photo file: the cccustomized photo-background skill converts it to an .svg; give that path as svgFile in place of svg (this tool reads it; never read or paste it), with a name. A photo can have weather and gulls: backdrop {weather: "${WEATHERS.join('|')} [light|heavy] [working]" or "none" (working: only while you work), birds: 0–16}; alone: the photo in use. Videos: redraw what they show as vector shapes.
 - style: parts Text, Heading (type only), UserMessage, AssistantMessage (type, box, rotate; one rule or a list of up to 4), ToolUse (box, color, fontFamily). Type: color, fontFamily ["sans"|"serif"|"mono"|"code"|"cursive"], fontSize 11–28, fontWeight regular|medium|semibold|bold, italic, letterSpacing −1–4, lineHeight 12–48 (≥ fontSize). Box: backgroundColor, fill, radius 0–64 (or four), borderColor, borderWidth 0–8, shadow {x,y,blur,color}|"none", padding 0–48 (paddingX/Y/Top/Right/Bottom/Left). rotate −3–3.
 - sound: ThemeSound (ambience and cues); overrideColorScheme: light|dark.
 Colours are "#rrggbb", "#rrggbbaa" or a theme colour name (surface-1, text-primary, ...).
 
-Only the conversation's text can change font; the session list, menus and message box keep the app's look. Fonts are the five generic families.`
+Fonts change only the conversation's text, in the five generic families; menus and the message box keep the app's.`
 
 const LOOK_SCHEMA = {
   type: 'object',
@@ -122,7 +121,8 @@ async function readExtras($: EngineInterface, look: unknown): Promise<{ look: un
   const backdrop = typeof look === 'object' && look !== null ? (look as { backdrop?: unknown }).backdrop : undefined
   if (typeof backdrop !== 'object' || backdrop === null || !('weather' in backdrop || 'birds' in backdrop || 'mine' in backdrop)) return { look }
   const { weather, birds, mine, ...rest } = backdrop as Record<string, unknown>
-  if (weather !== undefined && weather !== 'none' && !WEATHERS.includes(weather as Weather)) return { error: `look.backdrop.weather: one of ${WEATHERS.join(', ')} or none` }
+  const spec = typeof weather === 'string' && weather !== 'none' ? parseWeather(weather) : undefined
+  if (weather !== undefined && weather !== 'none' && spec === undefined) return { error: `look.backdrop.weather: one of ${WEATHERS.join(', ')}, with light or heavy and working if wanted, or none` }
   if (birds !== undefined && !(typeof birds === 'number' && Number.isInteger(birds) && birds >= 0 && birds <= 16)) return { error: 'look.backdrop.birds: a whole number from 0 to 16' }
   const given = typeof rest.svg === 'string' ? rest.svg : undefined
   let saved: { name: string; svg: string } | undefined
@@ -137,7 +137,7 @@ async function readExtras($: EngineInterface, look: unknown): Promise<{ look: un
   const svg = saved?.svg ?? given ?? inUse?.svg
   if (svg === undefined || ((weather !== undefined || birds !== undefined) && !isPhoto(svg))) return { error: 'look.backdrop: weather and birds go on a converted photo (svgFile, mine, or the photo in use)' }
   let drawn = svg
-  if (weather !== undefined) drawn = withWeather(drawn, weather === 'none' ? undefined : (weather as Weather))
+  if (weather !== undefined) drawn = withWeather(drawn, spec)
   if (birds !== undefined) drawn = withBirds(drawn, birds as number)
   if (given !== undefined) return { look: { ...(look as object), backdrop: { ...rest, svg: drawn } } }
   return { look: { ...(look as object), backdrop: { scene: 'ccc-custom', name: saved?.name ?? inUse?.name ?? 'My background', ...rest, svg: drawn } }, was: svg }

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { weatherOf, withBirds, withWeather } from '../hooks/backdrop'
+import { parseWeather, weatherOf, weatherSpec, withBirds, withWeather } from '../hooks/backdrop'
 import { BACKGROUNDS } from '../hooks/scene-library'
 import { SCENES } from '../hooks/scenes'
 import type { Look } from '../types'
@@ -192,6 +192,36 @@ test('weather is read off and written into a drawing\'s root, and anything else 
   expect(withWeather(withWeather(root, 'mist'), 'petals')).toBe(root.replace('<svg ', '<svg data-weather="petals" '))
   expect(withWeather(withWeather(root, 'embers'), undefined)).toBe(root)
   expect(weatherOf('<svg data-weather="hail"/>')).toBe(0)
+})
+
+test('with weather on, How much sets light or heavy and Only while Claude works makes it come and go with a turn; another kind keeps both', async ($, on) => {
+  const photo = `<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" viewBox="0 0 320 200"><rect width="320" height="200" fill="#336699"/></svg><svg id="ccc-data" viewBox="0 0 255 10"><rect width="255" height="10"/></svg></svg>`
+  const snow = withWeather(photo, 'snow')
+  const { stored } = world(on, { myScenes: [{ id: 'my-1', name: 'Harbour', svg: snow }], look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Harbour', svg: snow } } })
+  await start($)
+  const ui = await openBackgrounds($)
+  expect((await ui.find({ key: 'bg-weather-amount:normal' }))?.props).toMatchObject({ variant: 'secondary' })
+  await ui.press({ key: 'bg-weather-amount:heavy' })
+  await ui.press({ key: 'bg-weather-working' })
+  const svg = () => String((backdropOf(stored) as { svg: string }).svg)
+  expect(weatherSpec(svg())).toEqual({ kind: 'snow', amount: 'heavy', working: true })
+  expect(await ui.find({ text: /clears when it's done/ })).toBeDefined()
+  await ui.press({ key: 'bg-weather:petals' })
+  expect(svg()).toBe(withWeather(photo, { kind: 'petals', amount: 'heavy', working: true }))
+  await ui.press({ key: 'bg-weather-amount:normal' })
+  await ui.press({ key: 'bg-weather-working' })
+  expect(svg()).toBe(withWeather(photo, 'petals'))
+  await ui.press({ key: 'bg-weather:off' })
+  expect(await ui.find({ key: 'bg-weather-amount:normal' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the photo shader is told the weather as one number: its kind, plus 6 light or 12 heavy, plus 18 while working', () => {
+  expect(weatherOf('<svg data-weather="rain"/>')).toBe(1)
+  expect(weatherOf('<svg data-weather="rain light"/>')).toBe(7)
+  expect(weatherOf('<svg data-weather="mist heavy working"/>')).toBe(36)
+  expect(parseWeather('Heavy snow working')).toEqual({ kind: 'snow', amount: 'heavy', working: true })
+  expect(parseWeather('heavy')).toBeUndefined()
 })
 
 test("Birds keeps a photo's own band and colour, and shows only for photos", async ($, on) => {

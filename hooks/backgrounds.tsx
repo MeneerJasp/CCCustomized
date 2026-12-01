@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 
 import type { BgGroup, Look, LookBackdrop, MyScene } from '../types'
 import type { Weather } from './backdrop'
-import { flockOf, weatherOf, WEATHERS, withBirds, withWeather } from './backdrop'
+import { flockOf, weatherSpec, withBirds, withWeather } from './backdrop'
 import { cover } from './cover'
 import { loadLook } from './look'
 import { sceneKit } from './scene-kit'
@@ -49,6 +49,13 @@ const WEATHER_CHIPS: [string, Weather | undefined, string][] = [
   ['Fireflies', 'fireflies', 'Fireflies wander and blink low over the ground.'],
   ['Embers', 'embers', 'Embers rise from below and flicker.'],
   ['Mist', 'mist', 'Mist drifts low over the ground.'],
+]
+
+/** The How much choices for a photo's weather: each one's name and amount (none for Normal). */
+const AMOUNTS: [string, 'light' | 'heavy' | undefined][] = [
+  ['Light', 'light'],
+  ['Normal', undefined],
+  ['Heavy', 'heavy'],
 ]
 
 /**
@@ -224,7 +231,7 @@ export async function backgroundsView(
   // The Birds and Weather rows show while a converted photo of My backgrounds is in use, where pictures are drawn.
   const photoOn = opts.canDraw ? mine.find(m => m.id === current && isPhoto(m.svg)) : undefined
   const birds = photoOn ? flockOf(photoOn.svg).birds : 0
-  const weather = photoOn ? WEATHERS[weatherOf(photoOn.svg) - 1] : undefined
+  const weather = photoOn ? weatherSpec(photoOn.svg) : undefined
   const chips: [BgGroup | 'mine', string][] = [...BG_GROUPS, ...(mine.length > 0 ? [['mine', 'My backgrounds'] as [BgGroup | 'mine', string]] : [])]
   const gallery = (
     <Box key="bg-gallery" flexDirection="column" gap={1}>
@@ -281,13 +288,33 @@ export async function backgroundsView(
               <Button
                 key={`bg-weather:${kind ?? 'off'}`}
                 label={label}
-                {...chip(kind === weather)}
-                onPress={() => redraw($, photoOn, withWeather(photoOn.svg, kind))}
+                {...chip(kind === weather?.kind)}
+                onPress={() => redraw($, photoOn, withWeather(photoOn.svg, kind ? { ...weather, kind } : undefined))}
               />
             ))}
           </Box>
+          {weather && (
+            <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
+              <Text dimColor>How much</Text>
+              {AMOUNTS.map(([label, amount]) => (
+                <Button
+                  key={`bg-weather-amount:${amount ?? 'normal'}`}
+                  label={label}
+                  {...chip(amount === weather.amount)}
+                  onPress={() => redraw($, photoOn, withWeather(photoOn.svg, { kind: weather.kind, amount, working: weather.working }))}
+                />
+              ))}
+              <Button
+                key="bg-weather-working"
+                label="Only while Claude works"
+                {...chip(weather.working === true)}
+                onPress={() => redraw($, photoOn, withWeather(photoOn.svg, { ...weather, working: !weather.working }))}
+              />
+            </Box>
+          )}
           <Text dimColor>
-            {(WEATHER_CHIPS.find(([, kind]) => kind === weather)?.[2] ?? '') + (weather ? ' It parts around your mouse.' : '')}
+            {(WEATHER_CHIPS.find(([, kind]) => kind === weather?.kind)?.[2] ?? '') +
+              (weather?.working ? " It comes when Claude starts working and clears when it's done." : weather ? ' It parts around your mouse.' : '')}
           </Text>
         </Box>
       )}
