@@ -2,14 +2,18 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { BgGroup, Look, LookBackdrop, MyScene } from '../types'
+import { readAuto, setGlow, setShuffle, setTown, weatherWords } from './auto'
+import type { Shuffle } from './auto'
 import type { Weather } from './backdrop'
 import { flockOf, weatherSpec, withBirds, withWeather } from './backdrop'
 import { cover } from './cover'
 import { loadLook } from './look'
+import { readMyScenes, removeMyScene, sceneOf } from './mine'
 import { sceneKit } from './scene-kit'
 import { BACKGROUNDS, BG_GROUPS } from './scene-library'
-import { checkSceneSvg, isPhoto, plainPhoto } from './scenes'
+import { isPhoto, plainPhoto } from './scenes'
 import { changeLook, chip, FOLDED_ROWS, note, offerPrompt, say } from './studio-state'
+import type { ApplyResult } from './theme'
 
 // The Backgrounds side of the studio: No background, Add your own, the library as moving pictures, and My
 // backgrounds (scenes Claude drew for the person, kept in the store). Applying one keeps the rest of the look.
@@ -58,54 +62,43 @@ const AMOUNTS: [string, 'light' | 'heavy' | undefined][] = [
   ['Heavy', 'heavy'],
 ]
 
+/** The Shuffle choices: each one's name and how often a new background comes (none for Off). */
+const SHUFFLES: [string, Shuffle | null][] = [
+  ['Off', null],
+  ['Each day', 'day'],
+  ['Each chat', 'chat'],
+]
+
 /**
  * Puts a photo of My backgrounds back with its gulls or weather changed: kept with it in My backgrounds and shown now
  * (Undo steps back).
  */
-async function redraw($: EngineInterface, m: MyScene, svg: string): Promise<void> {
-  if (svg === m.svg) return
+export async function redraw($: EngineInterface, m: MyScene, svg: string): Promise<ApplyResult | undefined> {
+  if (svg === m.svg) return undefined
   await $.store.set('myScenes', (await readMyScenes($)).map(x => (x.id === m.id ? { ...x, svg } : x)))
-  await applyBackdrop($, { scene: 'ccc-custom', name: m.name, svg }, m.name)
+  return applyBackdrop($, { ...sceneOf(m), svg }, m.name)
 }
 
-export const MAX_MY = 12
-const MY_ID = /^my-\d{1,6}$/
-
-/** My backgrounds from the store: well-formed entries only, so a hand-edited store cannot break the studio. */
-export async function readMyScenes($: EngineInterface): Promise<MyScene[]> {
-  const raw = await $.store.get('myScenes')
-  return (Array.isArray(raw) ? raw : []).filter(
-    (m): m is MyScene =>
-      typeof m === 'object' &&
-      m !== null &&
-      typeof m.id === 'string' &&
-      MY_ID.test(m.id) &&
-      typeof m.name === 'string' &&
-      m.name.length > 0 &&
-      m.name.length <= 40 &&
-      typeof m.svg === 'string' &&
-      checkSceneSvg(m.svg) === null,
-  )
-}
-
-/** Keeps a scene Claude drew: the same drawing once (under its newest name), at most 12, the oldest giving way. */
-export async function keepMyScene($: EngineInterface, name: string, svg: string): Promise<void> {
+/** The photo of My backgrounds in use now, whatever its gulls and weather; none when the background is no photo of theirs. */
+export async function photoInUse($: EngineInterface): Promise<MyScene | undefined> {
   const mine = await readMyScenes($)
-  const same = mine.find(m => m.svg === svg)
-  const id = same?.id ?? `my-${Math.max(0, ...mine.map(m => Number(m.id.slice(3)))) + 1}`
-  await $.store.set('myScenes', [...mine.filter(m => m !== same), { id, name, svg }].slice(-MAX_MY))
+  const id = currentCard(loadLook(await $.store.get('look'))?.backdrop, mine)
+  return mine.find(m => m.id === id && isPhoto(m.svg))
 }
 
-async function removeMyScene($: EngineInterface, id: string): Promise<void> {
-  await $.store.set('myScenes', (await readMyScenes($)).filter(m => m.id !== id))
+/** A photo's own weather chosen in the panel: the weather outside, when shown, gives way to it. */
+async function ownWeather($: EngineInterface, m: MyScene, svg: string): Promise<void> {
+  if ((await readAuto($)).town !== undefined) await setTown($, null)
+  await redraw($, m, svg)
 }
 
 /** Puts a background on, or takes it off (null): the theme, font and size stay, and Undo steps back. */
-async function applyBackdrop($: EngineInterface, backdrop: LookBackdrop | null, name: string): Promise<void> {
+export async function applyBackdrop($: EngineInterface, backdrop: LookBackdrop | null, name: string): Promise<ApplyResult> {
   const { backdrop: _old, ...rest } = loadLook(await $.store.get('look')) ?? { v: 1 as const }
   const look: Look | null = backdrop !== null ? { ...rest, v: 1, backdrop } : Object.keys(rest).length > 1 ? { ...rest, v: 1 } : null
   const result = await changeLook($, look)
   await note($, backdrop === null && result.applied ? 'Background off: the app shows its own.' : say(result, name))
+  return result
 }
 
 async function setGroup($: EngineInterface, group: BgGroup | 'mine'): Promise<void> {
@@ -172,7 +165,7 @@ export async function backgroundsView(
       tag: 'mine',
       svg: plainPhoto(m.svg),
       alt: `${m.name}, a background of your own`,
-      apply: () => applyBackdrop($, { scene: 'ccc-custom', name: m.name, svg: m.svg }, m.name),
+      apply: () => applyBackdrop($, sceneOf(m), m.name),
       remove: () => removeMyScene($, m.id),
     })),
     ...(group === 'mine' ? [] : BACKGROUNDS.filter(b => group === null || b.group === group)).map(b => ({
@@ -232,6 +225,9 @@ export async function backgroundsView(
   const photoOn = opts.canDraw ? mine.find(m => m.id === current && isPhoto(m.svg)) : undefined
   const birds = photoOn ? flockOf(photoOn.svg).birds : 0
   const weather = photoOn ? weatherSpec(photoOn.svg) : undefined
+  const auto = await readAuto($)
+  const town = auto.town
+  const glow = auto.glow !== false
   const chips: [BgGroup | 'mine', string][] = [...BG_GROUPS, ...(mine.length > 0 ? [['mine', 'My backgrounds'] as [BgGroup | 'mine', string]] : [])]
   const gallery = (
     <Box key="bg-gallery" flexDirection="column" gap={1}>
@@ -288,12 +284,22 @@ export async function backgroundsView(
               <Button
                 key={`bg-weather:${kind ?? 'off'}`}
                 label={label}
-                {...chip(kind === weather?.kind)}
-                onPress={() => redraw($, photoOn, withWeather(photoOn.svg, kind ? { ...weather, kind } : undefined))}
+                {...chip(town === undefined && kind === weather?.kind)}
+                onPress={() => ownWeather($, photoOn, withWeather(photoOn.svg, kind ? { ...weather, kind } : undefined))}
               />
             ))}
+            <Button
+              key="bg-weather:outside"
+              label="Outside"
+              {...chip(town !== undefined)}
+              onPress={() =>
+                town !== undefined
+                  ? setTown($, null).then(text => note($, text))
+                  : offerPrompt($, '/weather real ', 'Type /weather real and your town, for the weather there on your photo.')
+              }
+            />
           </Box>
-          {weather && (
+          {weather && town === undefined && (
             <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
               <Text dimColor>How much</Text>
               {AMOUNTS.map(([label, amount]) => (
@@ -313,9 +319,41 @@ export async function backgroundsView(
             </Box>
           )}
           <Text dimColor>
-            {(WEATHER_CHIPS.find(([, kind]) => kind === weather?.kind)?.[2] ?? '') +
-              (weather?.working ? " It comes when Claude starts working and clears when it's done." : weather ? ' It parts around your mouse.' : '')}
+            {town !== undefined
+              ? `The weather in ${town.name}, ${weatherWords(town.fx)} now. It's checked every 20 minutes.`
+              : (WEATHER_CHIPS.find(([, kind]) => kind === weather?.kind)?.[2] ?? '') +
+                (weather?.working ? " It comes when Claude starts working and clears when it's done." : weather ? ' It parts around your mouse.' : '')}
           </Text>
+        </Box>
+      )}
+      {group === null && (
+        <Box key="bg-shuffle" flexDirection="column">
+          <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
+            <Text dimColor>Shuffle</Text>
+            {SHUFFLES.map(([label, how]) => (
+              <Button
+                key={`bg-shuffle:${how ?? 'off'}`}
+                label={label}
+                {...chip(how === (auto.shuffle ?? null))}
+                onPress={() => setShuffle($, how).then(text => note($, text))}
+              />
+            ))}
+          </Box>
+          {auto.shuffle && (
+            <Text dimColor>
+              {`A different background ${auto.shuffle === 'day' ? 'each day' : 'in each new chat'}, from ${mine.length >= 2 ? 'My backgrounds' : 'the Live ones until you have two of your own'}.`}
+            </Text>
+          )}
+        </Box>
+      )}
+      {group === null && (
+        <Box key="bg-glow" flexDirection="column">
+          <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
+            <Text dimColor>When Claude needs you</Text>
+            <Button key="bg-glow:on" label="Glow" {...chip(glow)} onPress={() => setGlow($, true).then(text => note($, text))} />
+            <Button key="bg-glow:off" label="Off" {...chip(!glow)} onPress={() => setGlow($, false).then(text => note($, text))} />
+          </Box>
+          {glow && <Text dimColor>Live backgrounds and photos glow softly along the bottom while a question or permission prompt waits for you.</Text>}
         </Box>
       )}
       {rows.map((row, r) => (

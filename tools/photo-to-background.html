@@ -61,12 +61,13 @@
   figcaption { font-size: 13px; color: var(--muted); margin-top: 6px }
   .frame { aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: var(--line) }
   .frame > * { display: block; width: 100%; height: 100%; object-fit: cover }
+  .frame.tall { aspect-ratio: 9 / 16; max-width: 200px }
   #status { min-height: 1.5em; color: var(--ink) }
   .actions { display: flex; gap: 10px; margin-top: 16px; flex-wrap: wrap }
 </style>
 <main>
   <h1>Photo to background</h1>
-  <p>Choose a photo for CCCustomized. It is redrawn as 128 × 72 coloured cells, small enough for the app's limit for a background drawing, with about 90 KB of detail packed in as text (or 131 KB, made for one window size: see Made for). In the desktop app the background reads both back into a sharp photo and brings it to life (this needs Windows' Segoe UI Symbol font, which draws the packed detail); on your phone it shows softly blurred, from the cells alone. Everything happens in this page: nothing is uploaded.</p>
+  <p>Choose a photo for CCCustomized. It is redrawn as 128 × 72 coloured cells, small enough for the app's limit for a background drawing, with about 90 KB of detail packed in as text (or 131 KB, made for one window size: see Made for). In the desktop app the background reads both back into a sharp photo and brings it to life (this needs Windows' Segoe UI Symbol font, which draws the packed detail); on your phone it shows from a drawing of its own, the photo's middle at a phone's shape in finer cells. Everything happens in this page: nothing is uploaded.</p>
   <fieldset class="way">
     <legend>Made for</legend>
     <label><input type="radio" name="way" id="braille" checked> Any window: the detail as Braille (Segoe UI Symbol), read at any size from about 1440 × 810</label>
@@ -85,13 +86,15 @@
   <div class="row">
     <figure><div class="frame"><canvas id="ref" width="960" height="540"></canvas></div><figcaption>Your photo, cropped to the window's shape</figcaption></figure>
     <figure><div class="frame"><canvas id="rec" width="960" height="540"></canvas></div><figcaption>In the desktop app, read back and sharpened</figcaption></figure>
-    <figure><div class="frame" id="svg"></div><figcaption>Where shaders don't play: your phone</figcaption></figure>
+    <figure><div class="frame" id="svg"></div><figcaption>Where shaders don't play (a low quality setting)</figcaption></figure>
+    <figure><div class="frame tall" id="phone"></div><figcaption>On your phone</figcaption></figure>
   </div>
   <div class="actions">
     <button class="main" id="download" disabled>Download background.svg</button>
+    <button id="download-phone" disabled>Download background phone.svg</button>
     <button id="copy" disabled>Copy the drawing</button>
   </div>
-  <p style="margin-top:16px">Then tell Claude where you saved it: “use Downloads/background.svg as my CCCustomized background”. CCCustomized reads the file itself.</p>
+  <p style="margin-top:16px">Then tell Claude where you saved it: “use Downloads/background.svg as my CCCustomized background”. CCCustomized reads the file itself, and the phone drawing with it when it is saved beside it as “background phone.svg”.</p>
 </main>
 <script>
 // Must match hooks/shaders/photo.ts.
@@ -197,10 +200,10 @@ function toRgb(L, a, b) {
   return linear(k).map(v => Math.round(gam(Math.max(0, Math.min(1, v)))))
 }
 
-// The photo cropped to 16:9 from its middle, then averaged down to w x h (RGB, 0..255): drawn at f times the
+// The photo cropped to w:h from its middle, then averaged down to w x h (RGB, 0..255): drawn at f times the
 // size, then each f x f block averaged, so every cell is the true mean of what it covers.
 function shrink(img, w, h, f) {
-  const ar = W / H
+  const ar = w / h
   let sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height, sx = 0, sy = 0
   if (sw / sh > ar) { sx = (sw - sh * ar) / 2; sw = sh * ar } else { sy = (sh - sw / ar) / 2; sh = sw / ar }
   const big = document.createElement('canvas'); big.width = w * f; big.height = h * f
@@ -256,12 +259,12 @@ function kmeans(lab, n, k, random) {
 
 const hex = rgb => '#' + rgb.map(v => v.toString(16).padStart(2, '0')).join('')
 
-/** The cells as drawing markup, in a 128 x 72 viewBox. */
-function encodeCells(A, pal) {
+/** The cells as drawing markup, in a w x h viewBox (128 x 72; the phone drawing's PW x PH). */
+function encodeCells(A, pal, w = W, h = H) {
   const runs = pal.map(() => [])
-  for (let y = 0; y < H; y++) {
+  for (let y = 0; y < h; y++) {
     let x = 0
-    while (x < W) { const c = A[y * W + x]; let e = x + 1; while (e < W && A[y * W + e] === c) e++; runs[c].push([x, y, e - x]); x = e }
+    while (x < w) { const c = A[y * w + x]; let e = x + 1; while (e < w && A[y * w + e] === c) e++; runs[c].push([x, y, e - x]); x = e }
   }
   const paths = runs.map(list => {
     let d = '', px = null, py = null
@@ -277,7 +280,7 @@ function encodeCells(A, pal) {
   paths.forEach((d, j) => { if (d.length > paths[base].length) base = j })
   const strokes = paths.map((d, j) => (j === base || !d ? '' : `<path stroke="${hex(pal[j])}" d="${d}"/>`)).join('')
   return `<filter id="soft" x="-1%" y="-1%" width="102%" height="102%"><feGaussianBlur stdDeviation="${SIGMA}"/></filter>` +
-    `<g filter="url(#soft)"><rect x="-2" y="-2" width="${W + 4}" height="${H + 4}" fill="${hex(pal[base])}"/>` +
+    `<g filter="url(#soft)"><rect x="-2" y="-2" width="${w + 4}" height="${h + 4}" fill="${hex(pal[base])}"/>` +
     `<g fill="none" shape-rendering="crispEdges" transform="translate(0 .5)">${strokes}</g></g>`
 }
 /** The photo alone, its cells as drawn. */
@@ -318,9 +321,9 @@ function upsample(src, sw, sh, dw, dh, ch) {
 const psnr = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - Math.max(0, Math.min(255, b[i]))) ** 2; return 10 * Math.log10(65025 / (s / a.length)) }
 const luma = (a, i) => 0.2126 * a[i * 3] + 0.7152 * a[i * 3 + 1] + 0.0722 * a[i * 3 + 2]
 
-/** The most colours whose cells fit `budget` characters. */
-async function bestCells(img, budget) {
-  const n = W * H, px = shrink(img, W, H, 20)
+/** The most colours whose w x h cells fit `budget` characters. Each cell averages about 3.7 MP / n of the photo. */
+async function bestCells(img, budget, w = W, h = H) {
+  const n = w * h, px = shrink(img, w, h, Math.max(2, Math.floor(Math.sqrt(3.7e6 / n))))
   const lab = new Float64Array(n * 3)
   // Hue counts for more the darker a colour: night skies and shadows are mostly a shade of one dark, and a shift
   // of a level or two there reads as a different colour (teal turning grey-purple) on a big screen.
@@ -334,7 +337,7 @@ async function bestCells(img, budget) {
     for (let seed = 1; seed <= 3; seed++) {
       const { C, A } = kmeans(lab, n, k, seeded(k * 7 + seed))
       const pal = []; for (let j = 0; j < k; j++) pal.push(toRgb(C[j * 3], C[j * 3 + 1] / tint(C[j * 3]), C[j * 3 + 2] / tint(C[j * 3])))
-      const cells = encodeCells(A, pal)
+      const cells = encodeCells(A, pal, w, h)
       let err = 0
       for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) err += (pal[A[i]][c] - px[i * 3 + c]) ** 2
       if (cells.length <= budget && (!pick || err < pick.err)) pick = { cells, k, err, A, pal }
@@ -344,6 +347,17 @@ async function bestCells(img, budget) {
   }
   if (!best) throw new Error('This photo is too busy to redraw.')
   return best
+}
+
+// The phone drawing: the photo's middle at a phone's shape (9:16), in about three times finer cells than the window's.
+// Phones play no shader, and drawn over a tall screen the window's 128 x 72 cells show only their middle third,
+// enlarged and soft. hooks/backdrop.tsx shows this in their place on the phone (data-phone marks it).
+const PW = 144, PH = 256, PHONE_BUDGET = 120000, PHONE_SIGMA = 0.45
+async function phoneDrawing(img) {
+  status('Drawing the phone version…'); await pause()
+  const best = await bestCells(img, PHONE_BUDGET, PW, PH)
+  const cells = best.cells.replace(`stdDeviation="${SIGMA}"`, `stdDeviation="${PHONE_SIGMA}"`)
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" data-phone="1" viewBox="0 0 ${PW} ${PH}" preserveAspectRatio="xMidYMid slice">${cells}</svg>`, k: best.k }
 }
 
 async function raster(svg, w, h) {
@@ -1187,15 +1201,16 @@ async function photoToBackground(img, way = BRAILLE, rule) {
   status('Checking the drawing reads back…'); await pause()
   const notes = await verify(svg, code, stars, way)
   const rec = compose(cells, d, RW, RH, stars), seed = seedOf(ref)
+  const phone = await phoneDrawing(img)
   return {
-    svg, plain: soft(best.cells), ref, rec, seed,
-    report: `theme colour ${seed}, ${best.k} colours, ${stars.length} stars and ${way.nbytes.toLocaleString()} bytes of detail, ${svg.length.toLocaleString()} characters, ${psnr(ref, rec).toFixed(1)} dB from the photo (${psnr(ref, upsample(cells, W, H, RW, RH, 3)).toFixed(1)} dB without the detail), sharpened ${(sharp / 128).toFixed(2)}; ${notes.join(', ')}`,
+    svg, plain: soft(best.cells), phone: phone.svg, ref, rec, seed,
+    report: `theme colour ${seed}, ${best.k} colours (the phone drawing ${phone.k}, ${phone.svg.length.toLocaleString()} characters), ${stars.length} stars and ${way.nbytes.toLocaleString()} bytes of detail, ${svg.length.toLocaleString()} characters, ${psnr(ref, rec).toFixed(1)} dB from the photo (${psnr(ref, upsample(cells, W, H, RW, RH, 3)).toFixed(1)} dB without the detail), sharpened ${(sharp / 128).toFixed(2)}; ${notes.join(', ')}`,
   }
 }
 
 let made = null
 async function run(img) {
-  for (const b of ['download', 'copy']) document.getElementById(b).disabled = true
+  for (const b of ['download', 'download-phone', 'copy']) document.getElementById(b).disabled = true
   const t = performance.now()
   if (document.getElementById('smooth').checked) { status('Smoothing the jagged edges…'); await pause(); img = await smoothEdges(img) }
   made = await photoToBackground(img, document.getElementById('glyphs').checked ? GLYPHS : BRAILLE)
@@ -1207,8 +1222,10 @@ async function run(img) {
   draw('ref', made.ref); draw('rec', made.rec)
   const pic = new Image(); pic.alt = 'The drawing'; pic.src = URL.createObjectURL(new Blob([made.plain], { type: 'image/svg+xml' }))
   document.getElementById('svg').replaceChildren(pic)
+  const tall = new Image(); tall.alt = 'The phone drawing'; tall.src = URL.createObjectURL(new Blob([made.phone], { type: 'image/svg+xml' }))
+  document.getElementById('phone').replaceChildren(tall)
   status(`Done in ${((performance.now() - t) / 1000).toFixed(0)} s: ${made.report}.`)
-  for (const b of ['download', 'copy']) document.getElementById(b).disabled = false
+  for (const b of ['download', 'download-phone', 'copy']) document.getElementById(b).disabled = false
 }
 async function load(src) {
   const img = new Image()
@@ -1225,10 +1242,14 @@ drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('
 document.getElementById('download').addEventListener('click', () => {
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([made.svg], { type: 'image/svg+xml' })); a.download = 'background.svg'; a.click()
 })
+document.getElementById('download-phone').addEventListener('click', () => {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([made.phone], { type: 'image/svg+xml' })); a.download = 'background phone.svg'; a.click()
+})
 document.getElementById('copy').addEventListener('click', async () => { await navigator.clipboard.writeText(made.svg); status('Copied.') })
 // ?src= converts a picture from this page's own site. With &save= the drawing is sent back there when done (or the
 // error, as ?error=): tools/photo-server.ps1 serves the page and the photo that way and writes the drawing beside the
-// photo, so Claude can convert a photo by itself. &way=glyphs and &smooth=1 set those choices.
+// photo, so Claude can convert a photo by itself; the phone drawing goes first, as ?phone=1. &way=glyphs and &smooth=1
+// set those choices.
 const q = new URLSearchParams(location.search), src = q.get('src'), save = q.get('save')
 if (q.get('way') === 'glyphs') document.getElementById('glyphs').checked = true
 if (q.get('smooth') === '1') document.getElementById('smooth').checked = true
@@ -1236,6 +1257,8 @@ const back = (query, body) => fetch(`${save}${save.includes('?') ? '&' : '?'}${q
 if (src && !save) load(src).catch(fail)
 if (src && save) {
   load(src)
+    .then(() => back('phone=1', made.phone))
+    .then(r => { if (!r.ok) throw new Error(`Saving the phone drawing failed (${r.status}).`) })
     .then(() => back(`seed=${encodeURIComponent(made.seed)}&report=${encodeURIComponent(made.report)}`, made.svg))
     .then(r => status(r.ok ? 'Saved: Claude sets it as your background now. You can close this tab.' : `Saving failed (${r.status}).`))
     .catch(e => { fail(e); back(`error=${encodeURIComponent(e.message)}`, '').catch(() => {}) })

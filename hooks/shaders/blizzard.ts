@@ -9,7 +9,25 @@ import type { Buffer } from 'claude-code/shader'
 // layers, High five, Ultra high seven. Flakes are small and slow, so nothing flashes; over a light sky they are a
 // soft blue-grey. While Claude works (busy) the snow falls about 1.7 times as fast and the gusts blow harder.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 
 function hash(p: vec2): number {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
@@ -26,10 +44,10 @@ const air: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
   for (const q of pointers) {
     push = push + (q.where.x - q.where.z) / max(dt, 0.001) * (1 - smoothstep(0, 0.3, q.gone))
   }
-  const breeze = (0.18 * sin(time * 0.13) + 0.08 * sin(time * 0.41 + 1.3)) * (1 + 0.8 * v.busy)
+  const breeze = (0.18 * sin(time * 0.13) + 0.08 * sin(time * 0.41 + 1.3)) * (1 + 0.8 * work())
   const target = breeze + max(-2.5, min(2.5, push * 1.4))
   const next = mix(wind, target, 1 - exp(-dt * (0.7 + 5 * min(abs(push), 1))))
-  return vec4(next, carried + next * dt, ahead + v.busy * 0.7 * dt, 1)
+  return vec4(next, carried + next * dt, ahead + work() * 0.7 * dt, 1)
 })
 
 export default shader({
@@ -74,7 +92,7 @@ export default shader({
       }
       const bright = dot(vec3(c.rgb), vec3(0.3, 0.59, 0.11))
       const flakeColour = vec3(mix(vec3(0.96, 0.98, 1), vec3(0.42, 0.52, 0.68), smoothstep(0.45, 0.7, bright)))
-      return vec4(vec3(mix(vec3(c.rgb), flakeColour, min(snow, 1) * 0.9)), 1)
+      return vec4(needs(vec3(mix(vec3(c.rgb), flakeColour, min(snow, 1) * 0.9)), p.uv), 1)
     }),
   ],
 })

@@ -156,9 +156,12 @@ export function registerTheme(on: On): void {
 
 }
 
-/** At session start: apply what is stored, unless another mod's scene stands (our look already rode its call). */
-export async function startTheme($: EngineInterface): Promise<void> {
-  const look = loadLook(await $.store.get('look'))
+/**
+ * At session start: apply what is stored (or `given`, the look auto.ts chose and stored), unless another mod's scene
+ * stands (our look already rode its call).
+ */
+export async function startTheme($: EngineInterface, given?: Look | null): Promise<void> {
+  const look = given !== undefined ? given : loadLook(await $.store.get('look'))
   const others = await read($, othersAtom)
   if (look === null) return
   // Their scene stands: our colours already rode along in their call; the rest waits for Apply now.

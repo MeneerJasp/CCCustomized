@@ -2,7 +2,8 @@
 # photo-to-background.html and the photo on this computer only (localhost), the page (opened in Claude's browser pane)
 # converts the photo and sends the drawing back, and this writes it beside the photo and stops. Windows PowerShell 5.1
 # or later. The first line printed is the address to open; at the end it prints where the drawing went and the
-# photo's theme colour (a CCCustomized look seed). Exit 0 when saved.
+# photo's theme colour (a CCCustomized look seed). Exit 0 when saved. The page's drawing for phones goes beside it as
+# "<name> phone.svg", where the look tool finds it.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File photo-server.ps1 -Photo "C:\Pictures\harbour.jpg" [-Out x.svg] [-Glyphs] [-Smooth]
 # -Glyphs: the 1920 x 1040-window format (more detail). -Smooth: smooth stair-stepped outlines (an enlarged anime still).
 param(
@@ -22,6 +23,7 @@ $type = $types[[IO.Path]::GetExtension($Photo).ToLowerInvariant()]
 if (-not $type) { Say "Not a picture the browser can open (jpg, png, webp, gif, bmp or avif): $Photo"; exit 2 }
 if (-not $Out) { $Out = Join-Path (Split-Path $Photo) ([IO.Path]::GetFileNameWithoutExtension($Photo) + ' background.svg') }
 $Out = [IO.Path]::GetFullPath($Out)
+$PhoneOut = [IO.Path]::ChangeExtension($Out, $null).TrimEnd('.') + ' phone.svg'
 $page = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'photo-to-background.html'))
 $picture = [IO.File]::ReadAllBytes($Photo)
 # Every address carries a random token, so no other page on this computer can fetch the photo or send a drawing.
@@ -70,6 +72,13 @@ while ($true) {
     $q = Query $c.Request.Url
     if ($q['error']) { Reply $c 200; Say "The page could not convert it: $($q['error'])"; $http.Stop(); exit 5 }
     $svg = (New-Object IO.StreamReader($c.Request.InputStream, [Text.Encoding]::UTF8)).ReadToEnd()
+    if ($q['phone']) {
+      if (-not ($svg.StartsWith('<svg') -and $svg.Contains('data-phone="1"'))) { Reply $c 400; continue }
+      [IO.File]::WriteAllText($PhoneOut, $svg, (New-Object Text.UTF8Encoding $false))
+      Reply $c 200
+      Say "Phone drawing $PhoneOut"
+      continue
+    }
     if (-not ($svg.StartsWith('<svg') -and $svg.Contains('id="ccc-photo"'))) { Reply $c 400; continue }
     [IO.File]::WriteAllText($Out, $svg, (New-Object Text.UTF8Encoding $false))
     Reply $c 200

@@ -9,10 +9,28 @@ import type { Buffer } from 'claude-code/shader'
 // High two, Ultra high two with finer veins. Slow, so nothing flashes; over the light version the colours are
 // pastel. While Claude works (busy) the marble folds and flows 1.7 times as fast and its inks glow a little brighter.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 
 // x: the extra seconds busy has added, so the marble speeds up without jumping.
-const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => vec4((first ? 0 : clock.at(vec2(0)).x) + dt * v.busy * 0.7, 0, 0, 1))
+const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => vec4((first ? 0 : clock.at(vec2(0)).x) + dt * work() * 0.7, 0, 0, 1))
 
 function hash(p: vec2): number {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
@@ -133,8 +151,8 @@ export default shader({
       const ground = vec3(mix(vec3(0.03, 0.07, 0.1), vec3(0.96, 0.97, 0.98), light))
       const ink = drops.sample(p.uv)
       const dropped = smoothstep(0.42, 0.58, ink.a) * min(ink.a * 2, 1)
-      const colour = vec3(vec3(mix(vec3(inkColour(fract(f * 1.3 + t * 0.5))), vec3(ink.rgb), dropped)) * (1 + 0.15 * v.busy))
-      return vec4(vec3(mix(vec3(mix(colour, vec3(1), 0.55 * light)), ground, vein * 0.75 * (1 - dropped))), 1)
+      const colour = vec3(vec3(mix(vec3(inkColour(fract(f * 1.3 + t * 0.5))), vec3(ink.rgb), dropped)) * (1 + 0.15 * work()))
+      return vec4(needs(vec3(mix(vec3(mix(colour, vec3(1), 0.55 * light)), ground, vein * 0.75 * (1 - dropped))), p.uv), 1)
     }),
   ],
 })

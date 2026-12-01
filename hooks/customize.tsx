@@ -2,6 +2,7 @@ import { update, atom } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { Block, Look } from '../types'
+import { keepForFolder } from './auto'
 import { removeBlock } from './blocks'
 import { setEditing } from './edit'
 import { DASHBOARD } from './layout'
@@ -96,8 +97,17 @@ async function openLayoutEditor($: EngineInterface): Promise<void> {
 
 type El = Record<string, any>
 
-/** The rest of the ••• panel: `lead` first in its button row. A plain call: the engine keeps $ out of props. */
-export function moreRow($: EngineInterface, el: El, look: Look | null, blocks: Block[], isStripOn: boolean, lead: unknown) {
+/** Keeps the look for this folder, or forgets it, and says so. */
+async function folderLook($: EngineInterface, keep: boolean): Promise<void> {
+  const text = await keepForFolder($, keep)
+  await update($, noticeAtom, () => text)
+}
+
+/**
+ * The rest of the ••• panel: `lead` first in its button row, and `folder` the folder's name when this folder keeps a
+ * look of its own. A plain call: the engine keeps $ out of props.
+ */
+export function moreRow($: EngineInterface, el: El, look: Look | null, blocks: Block[], isStripOn: boolean, lead: unknown, folder: string | null = null) {
   const { Box, Text, Button, Select } = el
   const text = look?.style?.Text as Rule | undefined
   const font = (text?.fontFamily as string[] | undefined)?.[0] ?? 'default'
@@ -108,6 +118,11 @@ export function moreRow($: EngineInterface, el: El, look: Look | null, blocks: B
         {lead}
         <Button key="edit-layout" label="Edit layout" onPress={() => openLayoutEditor($)} />
         <Button key="strip-toggle" label={`Theme strip: ${isStripOn ? 'on' : 'off'}`} onPress={() => setStrip($, !isStripOn)} />
+        <Button
+          key="folder-look"
+          label={folder === null ? 'Keep this look for this folder' : `Forget ${folder}'s own look`}
+          onPress={() => folderLook($, folder === null)}
+        />
         <Button key="reset" label="Reset look" plain dimColor onPress={() => resetLook($)} />
       </Box>
       <Select

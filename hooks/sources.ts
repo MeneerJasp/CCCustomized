@@ -13,6 +13,31 @@ const seenUpToAtom = atom({ plugin: 'cccustomized', key: 'seenUpTo' } as const, 
 // The context percent after each refresh, for the context card's trend and estimate.
 const historyAtom = atom({ plugin: 'cccustomized', key: 'contextHistory' } as const, [] as number[])
 const busyAtom = atom({ plugin: 'cccustomized', key: 'busy' } as const, 0)
+// While Claude waits for the person (a question, or a permission prompt), Live backgrounds glow along the bottom.
+const waitAtom = atom({ plugin: 'cccustomized', key: 'waiting' } as const, false)
+// Whether the person turned that glow off (auto.ts setGlow), known from the session's start.
+const glowOffAtom = atom({ plugin: 'cccustomized', key: 'glowOff' } as const, null as boolean | null)
+
+/** The notifications that mean Claude is waiting for the person to answer something. */
+const WAITS = ['permission_prompt', 'elicitation_dialog']
+
+/** Whether the background should glow while Claude waits for the person. */
+async function glows($: EngineInterface): Promise<boolean> {
+  let off = await read($, glowOffAtom)
+  if (off === null) {
+    const auto = await $.store.get('auto')
+    off = typeof auto === 'object' && auto !== null && (auto as { glow?: unknown }).glow === false
+    const known = off
+    await update($, glowOffAtom, () => known)
+  }
+  return !off
+}
+
+/** Claude waits for the person now (true), or the person answered (false). */
+async function waiting($: EngineInterface, now: boolean): Promise<void> {
+  if (now && !(await glows($))) return
+  if ((await read($, waitAtom)) !== now) await update($, waitAtom, () => now)
+}
 
 const attempt = async <T>(get: () => Promise<T>): Promise<T | undefined> => {
   try {
@@ -115,6 +140,7 @@ export function registerSources(on: On): void {
     const done = await next(e)
     if (e.agentId !== undefined) return done
     await update($, busyAtom, () => 0)
+    await waiting($, false)
     // The transcript is read only while some block shows tool calls, and then only the new rows.
     if (await hasToolsBlock($)) {
       const counted = await countToolUses($, await read($, seenUpToAtom))
@@ -124,4 +150,37 @@ export function registerSources(on: On): void {
     await refreshSources($)
     return done
   }).catch(($, e, next) => next(e))
+
+  // A permission prompt or a question from an MCP server: Claude waits for the person. Their answer lets the call run
+  // or end (PostToolUse, PostToolUseFailure), answers the server (ElicitationResult), or ends the turn.
+  on('classic.Notification', async ($, e, next) => {
+    const done = await next(e)
+    if (WAITS.includes(e.notification_type)) await waiting($, true)
+    return done
+  }).catch(($, e, next) => next(e))
+  on('classic.PostToolUse', async ($, e, next) => {
+    await waiting($, false)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+  on('classic.PostToolUseFailure', async ($, e, next) => {
+    await waiting($, false)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+  on('classic.ElicitationResult', async ($, e, next) => {
+    await waiting($, false)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+  on('prompt.submit', async ($, e, next) => {
+    await waiting($, false)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+  // Claude's own questions wait for the person until they are answered.
+  on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
+    await waiting($, true)
+    try {
+      return await next(e)
+    } finally {
+      await waiting($, false).catch(() => undefined)
+    }
+  }).catch(($, e, next) => (next.called ? { deny: 'cccustomized: the question could not be shown.' } : next(e)))
 }

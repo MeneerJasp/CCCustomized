@@ -18,7 +18,25 @@ import type { Buffer, Pixel } from 'claude-code/shader'
 // so nothing flashes. While Claude works (busy) the wind picks up: the blooms sway further and faster and more
 // petals fall, faster.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 
 function random(n: number): number {
   return fract(sin(mod(n, 9973) * 91.73) * 43758.5453)
@@ -36,12 +54,12 @@ const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
   const last = clock.at(vec2(0))
   const c = scene.sample(vec2(0.03, 0.97))
   const bright = step(0.5, dot(vec3(c.rgb), vec3(0.3, 0.59, 0.11)))
-  const carry = (0.02 + 0.012 * sin(time * 0.11)) * (1 + 1.6 * v.busy)
+  const carry = (0.02 + 0.012 * sin(time * 0.11)) * (1 + 1.6 * work())
   return vec4(
-    (first ? 0 : last.x) + dt * v.busy * 1.4,
+    (first ? 0 : last.x) + dt * work() * 1.4,
     (first ? 0 : last.y) + dt * carry,
     first ? bright : mix(last.z, bright, 1 - exp(-dt * 3)),
-    (first ? 0 : last.w) + dt * v.busy * 0.8,
+    (first ? 0 : last.w) + dt * work() * 0.8,
   )
 })
 
@@ -91,7 +109,7 @@ const sway: Buffer = buffer({ size: [20, 1], float: 32 }, p => {
   const across = r.x / size.x
   const wind = vec2(
     vec2(sin(t * 0.9 - across * 5 + b * 0.7) + 0.6 * sin(t * 1.9 - across * 9 + b * 1.3) + 0.35 * sin(t * 3.1 + b * 2.1), 0.25 * sin(t * 1.3 + b)) *
-      (L * (0.16 + 0.42 * v.busy)),
+      (L * (0.16 + 0.42 * work())),
   )
   let force = vec2((wind - off) * 26 - vel * 3.2)
   for (const q of pointers) {
@@ -199,7 +217,7 @@ function head(vertex: number, i: number, row: number, aa: number) {
     const c = 0.85 + 0.55 * fract(he * 9.1)
     const bend = vec2(arc(a0, c, t))
     const blown = min(length(vec2(sway.at(vec2(b, 0)).zw)) / max(L * 4, 1), 1)
-    const flutter = len * 0.03 * t * t * sin((time + clock.at(vec2(0)).x) * (1.8 + fract(he * 3.3) + 4 * blown) + he * 30) * (1 + 2 * v.busy + 3 * blown)
+    const flutter = len * 0.03 * t * t * sin((time + clock.at(vec2(0)).x) * (1.8 + fract(he * 3.3) + 4 * blown) + he * 30) * (1 + 2 * work() + 3 * blown)
     at = vec3(base + vec3(d * bend.x + e * bend.y) * len + u1 * flutter)
     along = vec3(d * cos(a0 + c * t) + e * sin(a0 + c * t))
     const anther = (1 - style) * step(0.95, t)
@@ -350,7 +368,7 @@ function falling(st: vec2, k: number, fall: number, thr: number, white: vec3, aa
  * conversation is, and more while Claude works; carried by the wind and blown aside by the pointer. */
 function petals(p: Pixel, k: number, aa: number): vec4 {
   const ck = clock.at(vec2(0))
-  const thr = mix(0.86, 0.62, v.busy) + 0.08 * (1 - smoothstep(0.35, 0.8, abs(p.uv.x - 0.5) * 2))
+  const thr = mix(0.86, 0.62, work()) + 0.08 * (1 - smoothstep(0.35, 0.8, abs(p.uv.x - 0.5) * 2))
   const white = vec3(mix(vec3(0.95, 0.93, 0.92), vec3(0.97, 0.84, 0.83), ck.z))
   const close = k * 0.5
   const st = vec2(p.point / size.y)
@@ -405,7 +423,7 @@ export default shader({
       colour = vec3(colour * (1 - drift.a) + vec3(drift.rgb))
       const close = blur.sample(p.uv)
       colour = vec3(colour * (1 - close.a) + vec3(close.rgb))
-      return vec4(colour, 1)
+      return vec4(needs(vec3(colour), p.uv), 1)
     }),
   ],
 })

@@ -9,7 +9,25 @@ import type { Buffer } from 'claude-code/shader'
 // flashes. Quality: Medium 16 flies, High 28, Ultra high 40 with trails. While Claude works (busy) the flies fly 1.6
 // times as fast, glow brighter and blink twice as often.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 const COUNT = 40
 
 function random(n: number): number {
@@ -24,7 +42,7 @@ const home: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
   }
   const last = home.at(vec2(0))
   const from = first ? target : vec2(last.xy)
-  return vec4(vec2(mix(from, target, 1 - exp(-dt * 0.9))), (first ? 0 : last.z) + dt * v.busy * 0.6, 1)
+  return vec4(vec2(mix(from, target, 1 - exp(-dt * 0.9))), (first ? 0 : last.z) + dt * work() * 0.6, 1)
 })
 
 // One texel a fly: xy where it is, zw how fast it goes, in points.
@@ -76,13 +94,13 @@ function glowOf(i: number, at: vec2): number {
   const phase = fract(time / period + h)
   // While busy, a second blink comes halfway between, as long as the first.
   const other = fract(phase + 0.5) - 0.5
-  const blink = 0.3 + 0.7 * (exp(-((phase - 0.5) * (phase - 0.5)) * period * period * 9) + exp(-(other * other) * period * period * 9) * v.busy)
+  const blink = 0.3 + 0.7 * (exp(-((phase - 0.5) * (phase - 0.5)) * period * period * 9) + exp(-(other * other) * period * period * 9) * work())
   let calm = 1
   for (const q of pointers) {
     const d = vec2(at - q.at)
     calm = calm * (1 - 0.8 * exp(-dot(d, d) / (2 * 260 * 260)) * q.down * (1 - smoothstep(0.2, 1.4, q.age)))
   }
-  return blink * calm * (1 + 0.3 * v.busy)
+  return blink * calm * (1 + 0.3 * work())
 }
 
 // The flies, sharp, fading behind them at Ultra high; and their halos, on a grid four times coarser.
@@ -131,7 +149,7 @@ export default shader({
       const light = vec3(vec3(sparks.sample(p.uv).rgb) + vec3(halos.sample(p.uv).rgb))
       const bright = dot(vec3(c.rgb), vec3(0.3, 0.59, 0.11))
       // Over the light meadow the glow is a warm shade, since light on light would vanish.
-      return vec4(vec3(mix(vec3(c.rgb + light), vec3(c.rgb * (vec3(1) - light * vec3(0.2, 0.15, 0.6))), smoothstep(0.5, 0.75, bright))), 1)
+      return vec4(needs(vec3(mix(vec3(c.rgb + light), vec3(c.rgb * (vec3(1) - light * vec3(0.2, 0.15, 0.6))), smoothstep(0.5, 0.75, bright))), p.uv), 1)
     }),
   ],
 })

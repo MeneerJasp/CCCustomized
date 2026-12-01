@@ -9,7 +9,25 @@ import type { Buffer } from 'claude-code/shader'
 // beads of condensation in the mist. Nothing swings light to dark quickly, so nothing flashes. While Claude works
 // (busy) the rain is heavier: drops fade into nearly every column, not seven in ten.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 
 function hash(p: vec2): number {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
@@ -33,7 +51,7 @@ function drops(at: vec2, w: number, r: number, speed: number, seed: number): vec
   const h = hash(vec2(c, seed))
   const odds = fract(h * 23.17)
   // Seven columns in ten have a drop; while busy, most of the rest fade one in too.
-  const has = mix(step(0.3, odds), step(0.05, odds), v.busy)
+  const has = mix(step(0.3, odds), step(0.05, odds), work())
   const span = size.y + 160
   // Drops stick, then slip: twelve surges a trip, each from a pause.
   const g = ((time * speed * (0.6 + 0.8 * fract(h * 13.7))) / span + fract(h * 7.31)) * 12
@@ -137,7 +155,7 @@ export default shader({
       }
       const view = scene.sample(vec2(p.uv + vec2(lens.xy) / size))
       const glass = vec3(mix(vec3(view.rgb), vec3(glassFog.rgb), mist * 0.94))
-      return vec4(vec3(glass * (1 - 0.08 * m) + vec3(light)), 1)
+      return vec4(needs(vec3(glass * (1 - 0.08 * m) + vec3(light)), p.uv), 1)
     }),
   ],
 })

@@ -9,7 +9,25 @@ import type { Buffer } from 'claude-code/shader'
 // Ultra high they glow. The grid's quickest sway is under three a second, so nothing flashes. While Claude works
 // (busy) a slow swell runs through the grid, and the dots brighten a little.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 const GAP = 30
 const COLS = 96
 const ROWS = 64
@@ -51,7 +69,7 @@ const dots: Buffer = buffer({ size: [COLS, ROWS], float: 32 }, p => {
   // Its own spring, its neighbours' springs, and the drag that settles it.
   let force = vec2(pull * -14 + (around - pull * 4) * 40 - vel * 1.6)
   // While busy, a slow swell runs through the grid, a few points each way.
-  force = vec2(force + vec2(sin(p.cell.y * 0.35 + time * 1.3), sin(p.cell.x * 0.3 - time * 1.1)) * (55 * v.busy))
+  force = vec2(force + vec2(sin(p.cell.y * 0.35 + time * 1.3), sin(p.cell.x * 0.3 - time * 1.1)) * (55 * work()))
   const at = vec2(vec2(origin() + (p.cell + 0.5) * GAP) + pull)
   for (const q of pointers) {
     const there = 1 - step(0.001, q.gone)
@@ -90,10 +108,10 @@ export default shader({
         const r = 3.2 + 2.4 * stirred
         const solid = 1 - smoothstep(r - p.px * 0.6, r + p.px * 0.6, d)
         const halo = exp(-max(d - r, 0) * 0.35) * stirred * 0.35 * step(3.5, v.q) * (1 - solid)
-        const tone = vec3(mix(base, hot, max(stirred, 0.25 * v.busy)))
+        const tone = vec3(mix(base, hot, max(stirred, 0.25 * work())))
         colour = vec3(mix(colour, tone, max(solid * 0.85, halo)))
       }
-      return vec4(colour, 1)
+      return vec4(needs(vec3(colour), p.uv), 1)
     }),
   ],
 })

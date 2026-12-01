@@ -1,4 +1,4 @@
-import { PI, abs, atan, buffer, clamp, cos, dot, dt, exp, first, floor, fract, fwidth, length, log, max, min, mix, mod, picture, pointers, pow, range, scene, shader, shapes, sin, size, smoothstep, sqrt, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { abs, atan, buffer, clamp, cos, dot, dt, exp, first, floor, fract, fwidth, length, log, max, min, mix, mod, PI, picture, pointers, pow, range, scene, shader, shapes, sin, size, smoothstep, sqrt, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
 import type { Buffer } from 'claude-code/shader'
 
 // Event horizon: a black hole, ray traced. For every point of the window the light is followed back from the eye,
@@ -16,7 +16,25 @@ import type { Buffer } from 'claude-code/shader'
 // pale sky, an ink-black hole and a gold disk. Units are the hole's mass (its horizon is 2 across); shader space
 // is y up. Quality: Medium without the sparks, High 1,200 of them, Ultra high 2,400.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 
 /** How far off the eye is. */
 const D = 120
@@ -246,7 +264,7 @@ const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
   const last = clock.at(vec2(0))
   const c = scene.sample(vec2(0.03, 0.97))
   const bright = step(0.5, dot(vec3(c.rgb), vec3(0.3, 0.59, 0.11)))
-  const step1 = dt * (1 + 0.9 * v.busy)
+  const step1 = dt * (1 + 0.9 * work())
   return vec4(
     (first ? 0 : last.x) + step1,
     first ? bright : mix(last.y, bright, 1 - exp(-dt * 3)),
@@ -325,8 +343,8 @@ function disk(c: vec2, bx: number, ck: vec4, fine: number): vec4 {
   const s = mix(b.x, a.x, wA)
   const rid = mix(b.y, a.y, wA)
   const dens = 0.3 + 1.25 * s * s + 0.35 * rid
-  const temp = g * pow(x, 0.7) * 1.12 * (1 + 0.12 * v.busy)
-  const bright = glow * g * g * g * dens * there * (1 + 0.3 * v.busy)
+  const temp = g * pow(x, 0.7) * 1.12 * (1 + 0.12 * work())
+  const bright = glow * g * g * g * dens * there * (1 + 0.3 * work())
   const alpha = clamp(there * (0.2 + 0.8 * min(glow, 1)) * (0.5 + 0.7 * s), 0, 0.97)
   return vec4(vec3(heat(temp) * bright), alpha)
 }
@@ -334,7 +352,7 @@ function disk(c: vec2, bx: number, ck: vec4, fine: number): vec4 {
 /** How bright the photon ring is at this ray: light that circled the hole before getting away, a hair outside
  * the shadow, brighter on the approaching side. `width` in M. */
 function ring(r: vec4, width: number): number {
-  return exp(-pow((r.x - BC * 1.004) / width, 2)) * (0.55 + 0.45 * smoothstep(3, -3, r.y)) * (1 + 0.25 * v.busy)
+  return exp(-pow((r.x - BC * 1.004) / width, 2)) * (0.55 + 0.45 * smoothstep(3, -3, r.y)) * (1 + 0.25 * work())
 }
 
 /** The square round the hole that holds the disk, its ring and their light: its lower-left corner (points), side. */
@@ -421,7 +439,7 @@ const glowing: Buffer = buffer({}, p => {
     }
     const fade = smoothstep(22, 17, r.x)
     const blur = vec3(vec3(halo.sample(p.uv, 1.5).rgb) * fade)
-    const wide = exp(-max(r.x - BC, 0) / 7) * (0.5 + 0.5 * smoothstep(12, -12, r.y)) * (1 + 0.3 * v.busy) * fade
+    const wide = exp(-max(r.x - BC, 0) / 7) * (0.5 + 0.5 * smoothstep(12, -12, r.y)) * (1 + 0.3 * work()) * fade
     const shine = vec3(vec3(d.rgb) + vec3(1, 0.82, 0.62) * (ring(r, 0.07) * 0.8))
     const glow = vec3(shine * mix(1, 0.62, light) + vec3(blur * 1.1 + vec3(0.5, 0.2, 0.07) * (wide * 0.22)) * mix(1, 0.35, light))
     out = vec4(vec3(behind * (1 - d.a) + glow), 1)
@@ -517,7 +535,7 @@ export default shader({
       // A soft vignette, deeper by night.
       const vq = vec2(vec2(p.uv - 0.5) * vec2(1, 1.2))
       colour = vec3(colour * (1 - mix(0.4, 0.08, clock.at(vec2(0)).y) * dot(vq, vq)))
-      return vec4(colour, 1)
+      return vec4(needs(vec3(colour), p.uv), 1)
     }),
     sparks,
   ],

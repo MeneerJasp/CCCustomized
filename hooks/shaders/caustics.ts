@@ -1,4 +1,4 @@
-import { abs, buffer, cos, dt, exp, first, length, normalize, picture, pointers, pow, range, scene, shader, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { abs, buffer, cos, dt, exp, first, length, max, min, normalize, picture, pointers, pow, range, scene, shader, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
 import type { Buffer } from 'claude-code/shader'
 
 // Pool: bright caustic lines dance across the tiles, the water wobbles them, and a press sends out one ring that is
@@ -6,10 +6,28 @@ import type { Buffer } from 'claude-code/shader'
 // slowly, so nothing flashes; light and dark follow the pool drawing under it. While Claude works (busy) the water
 // moves about 1.6 times as fast and the caustics shine a little brighter.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 
 // x: the extra seconds busy has added, so the water speeds up without its pattern jumping.
-const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => vec4((first ? 0 : clock.at(vec2(0)).x) + dt * v.busy * 0.6, 0, 0, 1))
+const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => vec4((first ? 0 : clock.at(vec2(0)).x) + dt * work() * 0.6, 0, 0, 1))
 
 /** The classic caustic: a few passes of a trigonometric warp, then how bright the folded light is. */
 function caustic(uv: vec2, t: number): number {
@@ -47,7 +65,7 @@ export default shader({
       const uv = vec2(p.uv - push / size)
       const c = scene.sample(uv)
       const light = caustic(vec2(uv * vec2(size.x / size.y, 1)), t * 0.25)
-      return vec4(vec3(c.rgb + vec3(0.75, 0.95, 1) * light * (0.35 + 0.1 * v.busy)), 1)
+      return vec4(needs(vec3(c.rgb + vec3(0.75, 0.95, 1) * light * (0.35 + 0.1 * work())), p.uv), 1)
     }),
   ],
 })

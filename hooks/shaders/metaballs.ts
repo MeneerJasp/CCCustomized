@@ -9,7 +9,25 @@ import type { Buffer } from 'claude-code/shader'
 // Quality: Medium six blobs, High eight, Ultra high ten. Slow, so nothing flashes. While Claude works (busy) the wax
 // glows warmer and the blobs rise and sink about half again as fast.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 const COUNT = 10
 
 function random(n: number): number {
@@ -41,7 +59,7 @@ const blobs: Buffer = buffer({ size: [COUNT, 3], float: 32 }, p => {
   const up = pos.y / size.y
   // Warmed at the foot, cooled as it climbs.
   let heat = (1 - smoothstep(0.05, 0.3, up)) * 0.35 * (1 - warm) - (0.02 + 0.08 * smoothstep(0.5, 0.95, up)) * warm
-  let push = vec2(0, (warm - 0.45) * 70 * (1 + 0.5 * v.busy) + 6 * sin(time * 0.11 + h * 20))
+  let push = vec2(0, (warm - 0.45) * 70 * (1 + 0.5 * work()) + 6 * sin(time * 0.11 + h * 20))
   for (const q of pointers) {
     const there = 1 - step(0.001, q.gone)
     const d = vec2(pos - q.at)
@@ -99,11 +117,11 @@ export default shader({
       const diffuse = max(dot(n, toLight), 0)
       const shine = pow(max(dot(n, vec3(normalize(vec3(toLight + vec3(0, 0, 1))))), 0), 60)
       const rim = pow(1 - n.z, 3)
-      const wax = vec3(mix(vec3(0.75, 0.1, 0.25), vec3(1, 0.72, 0.25), min(warm + 0.15 * v.busy, 1)))
+      const wax = vec3(mix(vec3(0.75, 0.1, 0.25), vec3(1, 0.72, 0.25), min(warm + 0.15 * work(), 1)))
       const lit = vec3(wax * (0.45 + 0.65 * diffuse) + vec3(shine * 0.55) + vec3(1, 0.6, 0.4) * (rim * 0.25))
       // The wax's glow lights the liquid around it.
       const glow = vec3(wax * (smoothstep(0.3, 1, field) * (1 - inside) * 0.28))
-      return vec4(vec3(mix(vec3(c.rgb + glow), lit, inside)), 1)
+      return vec4(needs(vec3(mix(vec3(c.rgb + glow), lit, inside)), p.uv), 1)
     }),
   ],
 })

@@ -8,6 +8,9 @@ import { isBraillePhoto, isPhoto, plainPhoto, SCENE_ALT, SCENES } from './scenes
 const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as Look | null, { shape: 'look-1' })
 const qualityAtom = atom({ plugin: 'cccustomized', key: 'bgQuality' } as const, {} as Record<string, number>)
 const busyAtom = atom({ plugin: 'cccustomized', key: 'busy' } as const, 0)
+const waitAtom = atom({ plugin: 'cccustomized', key: 'waiting' } as const, false)
+// The weather outside (auto.ts setTown) as fx, shown on photos in place of their own; null while that is off.
+const outsideAtom = atom({ plugin: 'cccustomized', key: 'outside' } as const, null as number | null)
 
 /** A Live background's quality when none is chosen: High. */
 export const DEFAULT_QUALITY = 3
@@ -64,7 +67,11 @@ export function weatherSpec(svg: string): WeatherSpec | undefined {
  * light or 12 when heavy, plus 18 when it comes only while Claude works; 0 none.
  */
 export function weatherOf(svg: string): number {
-  const w = weatherSpec(svg)
+  return fxOf(weatherSpec(svg))
+}
+
+/** Weather as the photo shader numbers it (see weatherOf). */
+export function fxOf(w: WeatherSpec | undefined): number {
   return w ? WEATHERS.indexOf(w.kind) + 1 + (w.amount === 'light' ? 6 : w.amount === 'heavy' ? 12 : 0) + (w.working ? 18 : 0) : 0
 }
 
@@ -89,9 +96,11 @@ export function registerBackdrop(on: On): void {
     const scene = e.props.scene
     if (!scene.startsWith('ccc-')) return next(e)
     let svg: string | undefined = (SCENES as Record<string, string>)[scene]
+    let phone: string | undefined
     if (scene === 'ccc-custom') {
       const backdrop = (await read($, lookAtom))?.backdrop
       svg = backdrop && 'scene' in backdrop ? backdrop.svg : undefined
+      phone = backdrop && 'scene' in backdrop ? backdrop.phone : undefined
     }
     // Backdrops are drawn by the desktop and phone apps alone; narrowing the surface narrows the element table.
     if (svg === undefined || (e.surface !== 'desktop' && e.surface !== 'mobile')) return next(e)
@@ -102,17 +111,19 @@ export function registerBackdrop(on: On): void {
     const q = isLive ? ((await read($, qualityAtom))[scene.slice(4)] ?? DEFAULT_QUALITY) : DEFAULT_QUALITY
     const { Svg } = $.ui.resolve(e)
     // A converted photo's packed detail is for its shader alone: anywhere it doesn't play, the photo alone. A photo
-    // converted before the detail was drawn as Braille shows that way too: the shader can't read it.
+    // converted before the detail was drawn as Braille shows that way too: the shader can't read it. On a phone, a
+    // photo converted with a phone drawing (its middle, in finer cells) shows that instead.
     const converted = scene === 'ccc-custom' && isPhoto(svg)
     const photo = converted && e.surface === 'desktop' && q >= 2 && isBraillePhoto(svg)
-    if (converted && !photo) svg = plainPhoto(svg)
+    if (converted && !photo) svg = e.surface === 'mobile' && phone !== undefined ? phone : plainPhoto(svg)
     const picture = <Svg source={isLive && q === 0 ? still(svg) : svg} alt={SCENE_ALT[scene] ?? 'A background'} />
     // A live background plays its shader on the desktop. The engine reads each file off the element itself, so
     // every one is written out here; anywhere else, the picture shows alone.
     if (e.surface === 'desktop' && isLive && q >= 2) {
       const { Shader } = $.ui.resolve(e)
-      // `busy` is 1 while Claude works on a turn: the app eases the shader to it, so the scene livens and settles.
-      const values = { q, busy: await read($, busyAtom) }
+      // `busy` is 1 while Claude works on a turn and 2 while it waits for the person to answer: the app eases the
+      // shader to it, so the scene livens and settles, and glows along the bottom while Claude waits.
+      const values = { q, busy: (await read($, waitAtom)) ? 2 : await read($, busyAtom) }
       if (scene === 'ccc-live-tide') return <Shader module="./shaders/tide.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-light') return <Shader module="./shaders/light.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-aurora') return <Shader module="./shaders/aurora.ts" values={values}>{picture}</Shader>
@@ -130,11 +141,15 @@ export function registerBackdrop(on: On): void {
       if (scene === 'ccc-live-horizon') return <Shader module="./shaders/horizon.ts" values={values}>{picture}</Shader>
       // A photo the converter (tools/photo-to-background.html) redrew is read back into a sharp photo; one with a flock
       // by the shader that draws it too, and one with weather by one that draws that (and the flock, if it has one):
-      // each costs every pixel more, so a photo pays only for what it shows.
+      // each costs every pixel more, so a photo pays only for what it shows. The weather outside, when shown, takes
+      // the place of the photo's own and keeps the weather shader on while it is dry, so a change of weather is only a
+      // change of value (a change of shader starts the photo's decoding again).
       const flock = photo ? flockOf(svg) : { birds: 0 }
-      const fx = photo ? weatherOf(svg) : 0
-      if (fx > 0 && flock.birds > 0) return <Shader module="./shaders/photo-sky.ts" values={{ ...values, ...flock, fx }}>{picture}</Shader>
-      if (fx > 0) return <Shader module="./shaders/photo-weather.ts" values={{ ...values, fx }}>{picture}</Shader>
+      const outside = photo ? await read($, outsideAtom) : null
+      const fx = photo ? (outside ?? weatherOf(svg)) : 0
+      const weathered = fx > 0 || outside !== null
+      if (weathered && flock.birds > 0) return <Shader module="./shaders/photo-sky.ts" values={{ ...values, ...flock, fx }}>{picture}</Shader>
+      if (weathered) return <Shader module="./shaders/photo-weather.ts" values={{ ...values, fx }}>{picture}</Shader>
       if (flock.birds > 0) return <Shader module="./shaders/photo-flock.ts" values={{ ...values, ...flock }}>{picture}</Shader>
       if (photo) return <Shader module="./shaders/photo.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-custom') return <Shader module="./shaders/custom.ts" values={values}>{picture}</Shader>

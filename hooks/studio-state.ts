@@ -12,6 +12,8 @@ import { type ApplyResult, applyAndSave } from './theme'
 
 const undoAtom = atom({ plugin: 'cccustomized', key: 'undo' } as const, [] as (Look | null)[], { shape: 'undo-1' })
 const noticeAtom = atom({ plugin: 'cccustomized', key: 'notice' } as const, null as string | null)
+// The folder whose own look this session shows (auto.ts), which keeps every change made here.
+const lookFromAtom = atom({ plugin: 'cccustomized', key: 'lookFrom' } as const, null as string | null)
 const queryAtom = atom({ plugin: 'cccustomized', key: 'query' } as const, '')
 const tabAtom = atom({ plugin: 'cccustomized', key: 'tab' } as const, 'all' as StudioTab)
 const familyAtom = atom({ plugin: 'cccustomized', key: 'family' } as const, null as Family | null)
@@ -118,10 +120,24 @@ export async function offerPrompt($: EngineInterface, text: string, hint: string
   if (!isFilled) await $.ui.toast(hint)
 }
 
+/**
+ * A look changed while this session's folder has a look of its own: the folder keeps the change (auto.ts keeps the
+ * folders' looks in the store's `auto`). Plain store calls: auto.ts imports this file.
+ */
+async function followFolder($: EngineInterface, look: Look | null): Promise<void> {
+  const from = await read($, lookFromAtom)
+  if (from === null) return
+  const auto = await $.store.get('auto')
+  const folders = typeof auto === 'object' && auto !== null ? (auto as { folders?: unknown }).folders : undefined
+  if (typeof folders === 'object' && folders !== null) await $.store.set('auto', { ...auto, folders: { ...folders, [from]: look } })
+}
+
 /** Applies and stores a look; the app refusing it, or failing, changes nothing. */
 async function tryApply($: EngineInterface, look: Look | null, opts: { force?: boolean } = {}): Promise<ApplyResult> {
   try {
-    return await applyAndSave($, look, opts)
+    const result = await applyAndSave($, look, opts)
+    if (!('error' in result)) await followFolder($, look)
+    return result
   } catch (error) {
     return { applied: false, error: error instanceof Error ? error.message : String(error) }
   }

@@ -1,4 +1,4 @@
-import { buffer, dot, dt, exp, first, length, mix, normalize, picture, pointers, scene, shader, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { buffer, dot, dt, exp, first, length, max, min, mix, normalize, picture, pointers, scene, shader, sin, size, smoothstep, step, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
 import type { Buffer } from 'claude-code/shader'
 
 // Your own background, live: the drawing Claude made for you, brought to life over it. Near the pointer the drawing
@@ -7,7 +7,25 @@ import type { Buffer } from 'claude-code/shader'
 // a breeze through it, and settles when the turn is done. Everything eases, so nothing jumps or flashes; the
 // drawing's own animation plays underneath. Works for any drawing: it only bends and lights what is there.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 
 // xy: where the pointer is, eased, in points; z: how present it is, 0 to 1, eased in and out.
 const aim: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
@@ -37,7 +55,7 @@ export default shader({
       // Leaning away from the pointer.
       let push = vec2(vec2(d / (length(d) + 20)) * (near * 14))
       // A breeze through the drawing while Claude works.
-      push = vec2(push + vec2(sin(at.y / 160 + time * 0.7), sin(at.x / 210 + time * 0.55)) * (2.5 * v.busy))
+      push = vec2(push + vec2(sin(at.y / 160 + time * 0.7), sin(at.x / 210 + time * 0.55)) * (2.5 * work()))
       // A ripple from each press.
       for (const q of pointers) {
         if (q.down > 0.5) {
@@ -50,7 +68,7 @@ export default shader({
       const c = scene.sample(vec2(p.uv - push / size))
       // A soft light where the pointer is, from High up.
       const glow = near * 0.16 * step(2.5, v.q)
-      return vec4(vec3(c.rgb * (1 + glow) + vec3(glow * 0.25)), 1)
+      return vec4(needs(vec3(c.rgb * (1 + glow) + vec3(glow * 0.25)), p.uv), 1)
     }),
   ],
 })

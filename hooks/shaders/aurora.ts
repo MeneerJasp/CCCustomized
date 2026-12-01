@@ -10,10 +10,28 @@ import type { Buffer } from 'claude-code/shader'
 // Ultra high four. Slow; one surge a press, so nothing flashes. While Claude works (busy) the curtains shine about
 // half again as bright and ripple and drift about 1.8 times as fast.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 
 // x: the extra seconds busy has added, so the sky speeds up without its curtains jumping.
-const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => vec4((first ? 0 : clock.at(vec2(0)).x) + dt * v.busy * 0.8, 0, 0, 1))
+const clock: Buffer = buffer({ size: [1, 1], float: 32 }, () => vec4((first ? 0 : clock.at(vec2(0)).x) + dt * work() * 0.8, 0, 0, 1))
 
 /** The sky's own time: the time, running faster while busy. */
 const now = (): number => time + clock.at(vec2(0)).x
@@ -110,10 +128,10 @@ export default shader({
           const dy = p.uv.y - s.x
           const tall = 0.17 - 0.025 * k
           // Crisp below, fading upward; the far curtains are fainter.
-          const a = smoothstep(-0.006, 0.003, dy) * exp(-max(dy, 0) / tall * 2.4) * s.y * (1 - 0.17 * k) * (1 + 1.4 * s.z) * (1 + 0.5 * v.busy)
+          const a = smoothstep(-0.006, 0.003, dy) * exp(-max(dy, 0) / tall * 2.4) * s.y * (1 - 0.17 * k) * (1 + 1.4 * s.z) * (1 + 0.5 * work())
           const tone = vec3(mix(GREEN, VIOLET, smoothstep(0, tall, dy)) + PINK * ((1 - smoothstep(0, 0.012, dy)) * 0.6))
           // The sky around a curtain glows faintly too.
-          const haze = exp(-abs(dy) * 9) * 0.12 * (1 - 0.2 * k) * (1 + 0.5 * v.busy)
+          const haze = exp(-abs(dy) * 9) * 0.12 * (1 - 0.2 * k) * (1 + 0.5 * work())
           light = vec3(light + tone * a + GREEN * haze)
           amount = amount + a
         }
@@ -121,7 +139,7 @@ export default shader({
       const bright = dot(vec3(c.rgb), vec3(0.3, 0.59, 0.11))
       const dark = vec3(c.rgb + light * 0.85)
       const pale = vec3(mix(vec3(c.rgb), vec3(light * 0.5), smoothstep(0, 1, amount) * 0.5))
-      return vec4(vec3(mix(dark, pale, smoothstep(0.45, 0.7, bright))), 1)
+      return vec4(needs(vec3(mix(dark, pale, smoothstep(0.45, 0.7, bright))), p.uv), 1)
     }),
   ],
 })

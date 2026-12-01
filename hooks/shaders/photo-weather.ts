@@ -1,5 +1,5 @@
 // cccustomized ccc6c6dd5f062a9
-import { abs, buffer, clamp, cos, dot, dt, exp, first, floor, fract, int, length, max, min, mix, normalize, picture, PI, pointers, scene, shader, signed, sin, size, smoothstep, sqrt, step, still, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
+import { abs, buffer, clamp, cos, dot, dt, exp, first, floor, fract, int, length, max, min, mix, normalize, PI, picture, pointers, scene, shader, signed, sin, size, smoothstep, sqrt, step, still, time, values, vec2, vec3, vec4 } from 'claude-code/shader'
 import type { Buffer } from 'claude-code/shader'
 
 // Your photo, live. The app takes no pictures, so tools/photo-to-background.html redraws a photo as a grid of
@@ -49,7 +49,25 @@ const SKY = NONE + 1
 // height, as fractions of the photo's height from the top; the largest wingspan, as a fraction of its width; their
 // colour in 10 bits, red 3, green 4, blue 3 (the app rounds a value to about 1024 steps of its range, so 0xRRGGBB came
 // out as 0xRR0000). None for any other photo. Then its weather, fx (see sort). Eight values, the most a shader has.
-const v = values({ q: [0, 4], busy: [0, 1], birds: [0, MAX_BIRDS], flockY: [0, 1], flockH: [0, 0.5], flockW: [0, 0.2], ink: [0, 1023], fx: [0, 63] })
+const v = values({ q: [0, 4], busy: [0, 2], birds: [0, MAX_BIRDS], flockY: [0, 1], flockH: [0, 0.5], flockW: [0, 0.2], ink: [0, 1023], fx: [0, 63] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 
 // Must match tools/photo-to-background.html: the literals below. Everything else is worked out from them, as the
 // converter does, so a change of grid cannot leave a stale offset behind (one did: the coefficients read from the
@@ -1182,15 +1200,15 @@ const pick = (rain: number, snow: number, petals: number, fireflies: number, emb
 function sky(k: number): vec4 {
   const size = vec4(pick(30, 70, 150, 150, 90), pick(170, 70, 150, 150, 90), pick(0.9, 3.2, 9, 3.4, 2.6), pick(30, 3.2, 5.5, 3.4, 2.6))
   const amount = how() < 0.5 ? 1 : how() < 1.5 ? 0.45 : 1.9
-  const shown = working() > 0.5 ? v.busy : 1
-  const share = min(0.95, pick(0.5, 0.5, 0.35, 0.5, 0.45) * amount * (1 + 0.35 * v.busy)) * shown * (sort() < 5.5 ? 1 : 0)
+  const shown = working() > 0.5 ? work() : 1
+  const share = min(0.95, pick(0.5, 0.5, 0.35, 0.5, 0.45) * amount * (1 + 0.35 * work())) * shown * (sort() < 5.5 ? 1 : 0)
   const move = vec4(pick(-90, 16, 55, 0, 8), pick(1500, 65, 70, 0, -60), pick(0, 13, 30, 24, 12), share)
   const depth = k < 5.5 ? 1 : k < 6.5 ? 0.62 : 0.38
   const span = vec2(vec2(size.xy) * (depth * 256))
   const drift = vec2(vec2(fract(vec2(vec2(move.xy) * (depth * time * (1 - still))) / span)) * span - (k - 5) * 41)
   const kind = vec4(pick(1, 1, 1, 4, 4), pick(0.3, 0.9, 0.95, 0, 0), pick(0, 0, 0, 1.3, 1.5), pick(1, 2, 1, 1, 1))
   const is = vec4(sort() < 1.5 ? 1 : 0, sort() > 2.5 && sort() < 3.5 ? 1 : 0, sort() > 3.5 && sort() < 4.5 ? 1 : 0, sort() > 4.5 && sort() < 5.5 ? 1 : 0)
-  const mist = sort() > 5.5 ? 0.5 * (how() < 0.5 ? 1 : how() < 1.5 ? 0.6 : 1.5) * (1 + 0.2 * v.busy) * shown : 0
+  const mist = sort() > 5.5 ? 0.5 * (how() < 0.5 ? 1 : how() < 1.5 ? 0.6 : 1.5) * (1 + 0.2 * work()) * shown : 0
   const col = vec4(pick(0.8, 1, 1, 0.86, 1), pick(0.86, 1, 0.8, 1, 0.62), pick(0.95, 1, 0.88, 0.42, 0.26), mist)
   return k < 0.5 ? size : k < 1.5 ? move : k < 2.5 ? kind : k < 3.5 ? is : k < 4.5 ? col : vec4(drift, 0, 0)
 }
@@ -1421,7 +1439,7 @@ export default shader({
       const near = mix(1, 0.35, u.y)
       let push = vec2(off * (-18 * near))
       // A breeze through the lower part while Claude works.
-      push = vec2(push + vec2(sin(at.y / 37 + time * 1.7) + 0.5 * sin(at.x / 83 + time * 1.1), 0) * (2.2 * v.busy * smoothstep(0.75, 0.1, u.y)))
+      push = vec2(push + vec2(sin(at.y / 37 + time * 1.7) + 0.5 * sin(at.x / 83 + time * 1.1), 0) * (2.2 * work() * smoothstep(0.75, 0.1, u.y)))
       // A ripple from the latest press.
       const r = aim.at(vec2(1, 0))
       const away = vec2(at - vec2(r.xy))
@@ -1435,7 +1453,7 @@ export default shader({
       const lit = exp(-dot(d, d) / (2 * 170 * 170)) * a.z * 0.08 * step(2.5, v.q)
       const lens = vec3(sharpAt(uv) * (1 + lit))
       const birds = vec3(FLOCK > 0.5 && v.birds > 0.5 ? flock(uv, lens) : lens)
-      return vec4(WEATHER > 0.5 && v.fx > 0.5 ? weather(uv, birds, a) : birds, 1)
+      return vec4(needs(vec3(WEATHER > 0.5 && v.fx > 0.5 ? weather(uv, birds, a) : birds), p.uv), 1)
     }),
   ],
 })

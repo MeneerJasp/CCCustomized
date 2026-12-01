@@ -10,7 +10,25 @@ import type { Buffer } from 'claude-code/shader'
 // high 320. Sparks are small and none blinks fast, so nothing flashes. While Claude works (busy) half as many sparks
 // again fade in, and they burn hotter and rise faster over a brighter fire.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 const COUNT = 480
 
 function random(n: number): number {
@@ -43,7 +61,7 @@ const sparks: Buffer = buffer({ size: [COUNT, 2], float: 32 }, p => {
     span = 3 + 4 * fract(h * 5.1)
     age = first ? span * fract(h * 9.7) : 0
     pos = vec2(size.x * (fract(h * 3.3) * 1.2 - 0.1), -12 + (first ? size.y * fract(h * 9.7) * 0.8 : 0))
-    vel = vec2((fract(h * 7.9) - 0.5) * 60, (70 + 120 * fract(h * 2.3)) * (1 + 0.4 * v.busy))
+    vel = vec2((fract(h * 7.9) - 0.5) * 60, (70 + 120 * fract(h * 2.3)) * (1 + 0.4 * work()))
   }
   // A press throws one spark in six out from where it landed.
   for (const q of pointers) {
@@ -57,7 +75,7 @@ const sparks: Buffer = buffer({ size: [COUNT, 2], float: 32 }, p => {
   }
   const heat = 1 - clamp(age / max(span, 0.1), 0, 1)
   // The hot air lifts it less as it cools; eddies tumble it; the air slows it.
-  let push = vec2(sin(pos.y * 0.013 + time * 1.1 + h * 40) * 55, sin(pos.x * 0.011 - time * 0.9 + h * 70) * 35 + 45 * heat * (1 + 0.8 * v.busy))
+  let push = vec2(sin(pos.y * 0.013 + time * 1.1 + h * 40) * 55, sin(pos.x * 0.011 - time * 0.9 + h * 70) * 35 + 45 * heat * (1 + 0.8 * work()))
   for (const q of pointers) {
     const there = 1 - step(0.001, q.gone)
     const path = vec2(q.at - q.was)
@@ -84,7 +102,7 @@ const glow: Buffer = buffer({ scale: 0.25 })
  * again fade in. */
 function shownOf(i: number): number {
   const count = 140 + 80 * step(2.5, v.q) + 100 * step(3.5, v.q)
-  return mix(v.busy, 1, 1 - step(count, i)) * (1 - step(count * 1.5, i))
+  return mix(work(), 1, 1 - step(count, i)) * (1 - step(count * 1.5, i))
 }
 
 /** What a spark shows now: rgb its colour and brightness, a its heat. */
@@ -96,7 +114,7 @@ function look(i: number): vec4 {
   // It fades in over its first moments and out as it burns out.
   const shown = smoothstep(0, 0.15, life.x) * smoothstep(0, 0.25, heat) * flicker * shownOf(i)
   // While busy they burn hotter.
-  return vec4(vec3(ember(min(heat + 0.2 * v.busy, 1)) * shown), heat)
+  return vec4(vec3(ember(min(heat + 0.2 * work(), 1)) * shown), heat)
 }
 
 const lines = shapes(
@@ -155,7 +173,7 @@ export default shader({
       const c = scene.sample(vec2(p.uv + wave))
       const light = vec3(vec3(streaks.sample(p.uv).rgb) + vec3(glow.sample(p.uv).rgb))
       const fire = vec3(1, 0.42, 0.12)
-      return vec4(vec3(c.rgb + light + fire * (heat * heat * 0.12 * (1 + 0.5 * v.busy))), 1)
+      return vec4(needs(vec3(c.rgb + light + fire * (heat * heat * 0.12 * (1 + 0.5 * work()))), p.uv), 1)
     }),
   ],
 })

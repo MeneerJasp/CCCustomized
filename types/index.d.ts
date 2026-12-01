@@ -24,7 +24,8 @@ export type LookBackdrop =
   | { color: string }
   | { gradient: unknown }
   | { vector: unknown }
-  | { scene: string; svg?: string; name?: string; glass?: LookGlass }
+  /** phone: a converted photo's drawing for phones, sharper there than the photo's own cells. */
+  | { scene: string; svg?: string; name?: string; glass?: LookGlass; phone?: string }
 
 export type Look = {
   v: 1
@@ -47,7 +48,7 @@ export type StudioTab = 'all' | 'fav' | 'recent' | 'mine'
 export type StudioView = 'themes' | 'backgrounds' | 'looks'
 export type BgGroup = 'live' | 'nature' | 'space' | 'cozy' | 'abstract' | 'retro' | 'still'
 /** A background Claude drew for the person, kept in My backgrounds. */
-export type MyScene = { id: string; name: string; svg: string }
+export type MyScene = { id: string; name: string; svg: string; phone?: string }
 
 export type Place = 'dashboard' | 'float' | 'band' | 'status'
 export type BlockLayoutKind = 'stat' | 'list' | 'progress' | 'text'
@@ -133,6 +134,16 @@ declare module 'claude-code' {
       bgQuality: Record<string, number>
       /** 1 while Claude works on a turn of this session, 0 otherwise: Live backgrounds liven with it. */
       busy: number
+      /** True while Claude waits for the person to answer (a question, a permission prompt): backgrounds glow. */
+      waiting: boolean
+      /** Whether the person turned that glow off; null until the session's start reads it. */
+      glowOff: boolean | null
+      /** The weather outside as the photo shader numbers it, shown on photos in place of their own; null: off. */
+      outside: number | null
+      /** The folder (auto.ts folderKey) whose own look this session shows, if it has one. */
+      lookFrom: string | null
+      /** Whether shuffle already put on a background this session (a reload must not shuffle again). */
+      shuffledNow: boolean
     }
   }
 }

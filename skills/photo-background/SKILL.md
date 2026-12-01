@@ -18,7 +18,7 @@ The app shows only vector drawings, so a photo is first redrawn by the converter
    - The helper's first line of output is an address.
 
 3. **Open that address** in the built-in browser (`preview_start` with `url`). Don't click anything.
-   - The page converts the photo in about 25 seconds (about 40 with `-Smooth`), sends the drawing back, and the helper exits.
+   - The page converts the photo in about 30 seconds (about 45 with `-Smooth`), sends the drawing back with a second one for phones, and the helper exits.
    - Wait for the exit notice. Don't poll.
    - If the browser asks the person to allow the localhost site, wait for them.
 
@@ -27,10 +27,11 @@ The app shows only vector drawings, so a photo is first redrawn by the converter
    - The seed turns the photo's own colour into the app's theme (accent and tinted surfaces, both modes). Leave `seed` out if the person wants to keep their colours.
    - If the reply says another mod's background is showing, ask whether to replace it now. On a yes, call `{"action":"apply_now"}`.
    - Never read or paste the .svg yourself: it is about 125,000 characters.
+   - The look tool takes the phone drawing (`<name> phone.svg`, printed as Phone drawing) from beside the Saved file by itself: don't name it.
 
 5. **Tidy up.** Close the browser tab. Then tell the person:
    - the background is set, and its colour is now their theme;
-   - the drawing file is beside the photo. They may delete it, because My backgrounds keeps a copy.
+   - the two drawing files are beside the photo. They may delete them, because My backgrounds keeps a copy.
 
 ## If something goes wrong
 

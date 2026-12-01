@@ -9,10 +9,10 @@ import { PLACES, validateLayout } from './layout'
 import { loadLook, mergeLook, validateLook } from './look'
 import { FAMILIES, FAMILY_NAMES, THEMES } from './library'
 import { applyRef, changeLook, lookFor, readStudio } from './studio-state'
-import { keepMyScene, readMyScenes } from './backgrounds'
+import { keepMyScene, readMyScenes } from './mine'
 import { parseWeather, WEATHERS, withBirds, withWeather } from './backdrop'
 import { BACKGROUNDS } from './scene-library'
-import { isPhoto, MAX_SVG } from './scenes'
+import { checkSceneSvg, isPhoto, MAX_SVG } from './scenes'
 import { applyAndSave, applyLook, type ApplyResult, controlledBy } from './theme'
 
 const othersAtom = atom({ plugin: 'cccustomized', key: 'others' } as const, null as Others)
@@ -95,7 +95,8 @@ export async function startTools($: EngineInterface): Promise<void> {
 /**
  * A drawing given as a file (backdrop.svgFile, an .svg the photo converter made), read in as backdrop.svg, so Claude
  * never has to paste its 125,000 characters. Only .svg files are read, only for Claude's own calls, and what is
- * read is checked like any drawing before it is used.
+ * read is checked like any drawing before it is used. The converter's drawing for phones, saved beside it as
+ * "<name> phone.svg", goes with it as backdrop.phone when it is there and checks out.
  */
 async function readSvgFile($: EngineInterface, look: unknown): Promise<{ look: unknown } | { error: string }> {
   const backdrop = typeof look === 'object' && look !== null ? (look as { backdrop?: unknown }).backdrop : undefined
@@ -109,7 +110,11 @@ async function readSvgFile($: EngineInterface, look: unknown): Promise<{ look: u
   if (stat.size > MAX_SVG * 4) return { error: `look.backdrop.svgFile: svg text of at most ${MAX_SVG} characters` }
   const svg = await $.fs.read(svgFile).catch(() => undefined)
   if (svg === undefined) return { error: `look.backdrop.svgFile: could not read ${svgFile}` }
-  return { look: { ...(look as object), backdrop: { ...rest, svg } } }
+  const phoneFile = svgFile.replace(/\.svg$/i, ' phone.svg')
+  const phoneStat = await $.fs.stat(phoneFile).catch(() => undefined)
+  const phone = phoneStat?.kind === 'file' && phoneStat.size <= MAX_SVG * 4 ? await $.fs.read(phoneFile).catch(() => undefined) : undefined
+  const withPhone = phone !== undefined && !('phone' in rest) && checkSceneSvg(phone) === null ? { phone } : {}
+  return { look: { ...(look as object), backdrop: { ...rest, ...withPhone, svg } } }
 }
 
 /**
@@ -125,7 +130,7 @@ async function readExtras($: EngineInterface, look: unknown): Promise<{ look: un
   if (weather !== undefined && weather !== 'none' && spec === undefined) return { error: `look.backdrop.weather: one of ${WEATHERS.join(', ')}, with light or heavy and working if wanted, or none` }
   if (birds !== undefined && !(typeof birds === 'number' && Number.isInteger(birds) && birds >= 0 && birds <= 16)) return { error: 'look.backdrop.birds: a whole number from 0 to 16' }
   const given = typeof rest.svg === 'string' ? rest.svg : undefined
-  let saved: { name: string; svg: string } | undefined
+  let saved: { name: string; svg: string; phone?: string } | undefined
   if (mine !== undefined) {
     const all = await readMyScenes($)
     saved = all.find(m => m.id === mine || m.name.toLowerCase() === String(mine).toLowerCase())
@@ -140,7 +145,8 @@ async function readExtras($: EngineInterface, look: unknown): Promise<{ look: un
   if (weather !== undefined) drawn = withWeather(drawn, spec)
   if (birds !== undefined) drawn = withBirds(drawn, birds as number)
   if (given !== undefined) return { look: { ...(look as object), backdrop: { ...rest, svg: drawn } } }
-  return { look: { ...(look as object), backdrop: { scene: 'ccc-custom', name: saved?.name ?? inUse?.name ?? 'My background', ...rest, svg: drawn } }, was: svg }
+  const phone = saved !== undefined ? saved.phone : inUse?.phone
+  return { look: { ...(look as object), backdrop: { scene: 'ccc-custom', name: saved?.name ?? inUse?.name ?? 'My background', ...(phone !== undefined ? { phone } : {}), ...rest, svg: drawn } }, was: svg }
 }
 
 const say = (result: Exclude<ApplyResult, { error: string }>, done: string): string =>
@@ -194,7 +200,7 @@ export function registerTools(on: On): void {
           // Weather or gulls put on the photo in use change its entry rather than adding another.
           const now = drawn.svg
           if (extra.was !== undefined) await $.store.set('myScenes', (await readMyScenes($)).map(m => (m.svg === extra.was ? { ...m, svg: now } : m)))
-          await keepMyScene($, drawn.name ?? 'My background', now)
+          await keepMyScene($, drawn.name ?? 'My background', now, drawn.phone)
         }
         return answer(say(result, 'Applied.'))
       }

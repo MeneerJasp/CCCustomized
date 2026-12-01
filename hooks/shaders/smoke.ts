@@ -11,7 +11,25 @@ import type { Buffer } from 'claude-code/shader'
 // flashes; over the light version the smoke is a darker grey. While Claude works (busy) the plumes pour out half again
 // as much smoke and blow it up half again as fast.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 
 // The air's grid is 1 texel to 8 points, and works in texels and seconds.
 const AIR = 0.125
@@ -23,7 +41,7 @@ const step_ = (): number => min(dt, 0.05)
 function plume(k: number): vec3 {
   const x = 0.22 + 0.28 * k + 0.025 * sin(time * 0.23 + k * 2.1) + 0.012 * sin(time * 0.71 + k * 4.3)
   const strength = 0.75 + 0.25 * sin(time * 0.31 + k * 1.7)
-  return vec3(x * size.x, 14, strength * (1 + 0.5 * v.busy) * step(k + 0.5, 2 + step(2.5, v.q)))
+  return vec3(x * size.x, 14, strength * (1 + 0.5 * work()) * step(k + 0.5, 2 + step(2.5, v.q)))
 }
 
 /** How far `at` is from the segment from `a` to `b`. */
@@ -66,7 +84,7 @@ const moved: Buffer = buffer({ scale: AIR, float: 32 }, p => {
     const src = vec3(plume(k))
     const d = vec2(at - vec2(src.xy))
     const g = exp(-dot(d, d) / (2 * 22 * 22)) * src.z
-    vel = vec2(mix(vel, vec2(4 * sin(time * 1.3 + k * 2.4), 16 * (1 + 0.5 * v.busy)), min(g * h * 8, 1)))
+    vel = vec2(mix(vel, vec2(4 * sin(time * 1.3 + k * 2.4), 16 * (1 + 0.5 * work())), min(g * h * 8, 1)))
   }
   // The pointer drags the air along its path, as a hand through smoke.
   for (const q of pointers) {
@@ -158,7 +176,7 @@ export default shader({
       // Thin smoke scatters blue, thick smoke is whiter.
       const pale = vec3(mix(vec3(0.62, 0.7, 0.86), vec3(0.88, 0.88, 0.9), smoothstep(0.15, 1.2, d)))
       const tint = vec3(mix(pale, vec3(0.34, 0.35, 0.4), smoothstep(0.45, 0.7, bright)))
-      return vec4(vec3(mix(vec3(c.rgb), vec3(tint * lit), cover)), 1)
+      return vec4(needs(vec3(mix(vec3(c.rgb), vec3(tint * lit), cover)), p.uv), 1)
     }),
   ],
 })

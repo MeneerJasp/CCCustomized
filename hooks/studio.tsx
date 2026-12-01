@@ -6,6 +6,7 @@ import type { Block, Family, Look, LookColors, MineEntry, Others, StudioTab, Stu
 import { backgroundsView } from './backgrounds'
 import { looksView } from './looks'
 import { cover } from './cover'
+import { folderLookName } from './auto'
 import { applyNow, ATTR_NAMES, moreRow } from './customize'
 import { FAMILIES, FAMILY_NAMES, THEMES, themeById, themeColors } from './library'
 import { parseColor, themeFromColor } from './palette'
@@ -415,7 +416,7 @@ export function registerStudio(on: On): void {
                 {picture(el, canDraw, themeFromColor(draftSeed), `Preview of a theme from ${draftSeed}`)}
               </Box>
             )}
-            {moreRow($, el, look, await read($, blocksAtom), await read($, stripAtom), <Button key="surprise" label="Surprise me" onPress={() => surprise($)} />)}
+            {moreRow($, el, look, await read($, blocksAtom), await read($, stripAtom), <Button key="surprise" label="Surprise me" onPress={() => surprise($)} />, await folderLookName($))}
           </Box>
         )}
       </Box>

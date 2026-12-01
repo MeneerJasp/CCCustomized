@@ -10,7 +10,25 @@ import type { Buffer } from 'claude-code/shader'
 // light sky the streaks darken it instead. While Claude works (busy) the ship cruises 1.8 times as fast, so the
 // stars stream past quicker.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 
 function random(n: number): number {
   return fract(sin(n * 91.73) * 43758.5453)
@@ -28,7 +46,7 @@ const drive: Buffer = buffer({ size: [1, 1], float: 32 }, () => {
     aim = vec2(mix(aim, vec2(vec2(0.5) + (vec2(q.where.xy) - 0.5) * 0.12), there))
   }
   const speed = first ? 0.1 : last.x
-  const goal = mix(0.1 * (1 + 0.8 * v.busy), 0.65, held)
+  const goal = mix(0.1 * (1 + 0.8 * work()), 0.65, held)
   const next = mix(speed, goal, 1 - exp(-dt * mix(0.9, 1.6, held)))
   const heading = vec2(mix(vec2(last.zw), aim, first ? 1 : 1 - exp(-dt * 1.2)))
   return vec4(next, fract((first ? 0 : last.y) + next * dt), heading)
@@ -92,7 +110,7 @@ export default shader({
       const bright = dot(vec3(c.rgb), vec3(0.3, 0.59, 0.11))
       const lit = vec3(base + light + vec3(0.5, 0.62, 1) * core)
       const inked = vec3(base - light * vec3(0.45, 0.4, 0.3) - vec3(0.2, 0.15, 0.05) * core)
-      return vec4(vec3(mix(lit, inked, smoothstep(0.45, 0.7, bright))), 1)
+      return vec4(needs(vec3(mix(lit, inked, smoothstep(0.45, 0.7, bright))), p.uv), 1)
     }),
   ],
 })

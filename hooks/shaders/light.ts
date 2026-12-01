@@ -9,7 +9,25 @@ import type { Buffer } from 'claude-code/shader'
 // glow, High 260 and a bright core, Ultra high 360 with a few out of focus near the eye. While Claude works (busy)
 // the currents carry the dust 1.7 times as fast and the light glows a little brighter.
 
-const v = values({ q: [0, 4], busy: [0, 1] })
+const v = values({ q: [0, 4], busy: [0, 2] })
+
+// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
+// works, and needs draws the waiting.
+const work = (): number => min(v.busy, 1)
+
+/**
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
+ * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ */
+const needs = (c: vec3, uv: vec2): vec3 => {
+  let out = c
+  if (uv.y > 0.5) {
+    const rise = smoothstep(0.5, 1, uv.y)
+    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  return out
+}
 const COUNT = 360
 
 function random(n: number): number {
@@ -38,7 +56,7 @@ const motes: Buffer = buffer({ size: [COUNT, 1], float: 32 }, p => {
   }
   const k = min(dt, 0.05)
   // Slow currents in the air, never quite still, and dust settles a little.
-  const drift = vec2(vec2(sin(pos.y * 0.0042 + time * 0.11 + h * 6.28) * 9, sin(pos.x * 0.0037 - time * 0.09 + h * 3.1 + 1.57) * 7 - 2) * (1 + 0.7 * v.busy))
+  const drift = vec2(vec2(sin(pos.y * 0.0042 + time * 0.11 + h * 6.28) * 9, sin(pos.x * 0.0037 - time * 0.09 + h * 3.1 + 1.57) * 7 - 2) * (1 + 0.7 * work()))
   vel = vec2(mix(vel, drift, 1 - exp(-k * 1.6)))
   for (const q of pointers) {
     const there = 1 - step(0.001, q.gone)
@@ -100,14 +118,14 @@ export default shader({
     picture(p => {
       const away = vec2((p.uv - vec2(aim.at(vec2(0)).xy)) * size)
       const d2 = dot(away, away)
-      const glow = exp(-d2 / (2 * 210 * 210)) * (1 + 0.25 * v.busy)
+      const glow = exp(-d2 / (2 * 210 * 210)) * (1 + 0.25 * work())
       const core = exp(-d2 / (2 * 55 * 55)) * step(2.5, v.q)
       const c = scene.sample(p.uv)
       const glints = vec3(dust.sample(p.uv).rgb)
       const bright = dot(vec3(c.rgb), vec3(0.3, 0.59, 0.11))
       const room = vec3(c.rgb * (0.55 + 0.7 * glow) + vec3(0.12, 0.09, 0.05) * glow + vec3(0.07, 0.06, 0.05) * core)
       // Over a light room the specks would vanish, so there they are a warm shade instead.
-      return vec4(vec3(mix(vec3(room + glints * 0.9), vec3(room - glints * vec3(0.25, 0.3, 0.4)), smoothstep(0.55, 0.8, bright))), 1)
+      return vec4(needs(vec3(mix(vec3(room + glints * 0.9), vec3(room - glints * vec3(0.25, 0.3, 0.4)), smoothstep(0.55, 0.8, bright))), p.uv), 1)
     }),
   ],
 })
