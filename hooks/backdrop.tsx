@@ -37,6 +37,22 @@ export function withBirds(svg: string, birds: number): string {
   return own.test(svg) ? svg.replace(own, `$1${n}`) : svg.replace(/^(\s*<svg\b)/i, `$1 data-flock="${n} ${SKY}"`)
 }
 
+/** The weather a converted photo's shader can draw over it (shaders/photo-weather.ts), in the order fx numbers them. */
+export const WEATHERS = ['rain', 'snow', 'petals', 'fireflies', 'embers', 'mist'] as const
+export type Weather = (typeof WEATHERS)[number]
+
+/** A converted photo's weather, from its root's data-weather, as the shader numbers it (1 rain to 6 mist); 0 none. */
+export function weatherOf(svg: string): number {
+  const m = /^\s*<svg\b[^>]*?\sdata-weather="([a-z]+)"/i.exec(svg)
+  return m ? WEATHERS.indexOf((m[1] ?? '').toLowerCase() as Weather) + 1 : 0
+}
+
+/** The drawing with `weather` in its data-weather, or with none. */
+export function withWeather(svg: string, weather: Weather | undefined): string {
+  const bare = svg.replace(/^(\s*<svg\b[^>]*?)\sdata-weather="[^"]*"/i, '$1')
+  return weather ? bare.replace(/^(\s*<svg\b)/i, `$1 data-weather="${weather}"`) : bare
+}
+
 /** The drawing with its motion taken out: Ultra low's still picture. */
 const still = (svg: string): string => svg.replace('<style>', '<style>*{animation:none!important}')
 
@@ -89,8 +105,12 @@ export function registerBackdrop(on: On): void {
       if (scene === 'ccc-live-lilies') return <Shader module="./shaders/lilies.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-horizon') return <Shader module="./shaders/horizon.ts" values={values}>{picture}</Shader>
       // A photo the converter (tools/photo-to-background.html) redrew is read back into a sharp photo; one with a flock
-      // by the shader that draws it too, which costs every pixel a little more.
+      // by the shader that draws it too, and one with weather by one that draws that (and the flock, if it has one):
+      // each costs every pixel more, so a photo pays only for what it shows.
       const flock = photo ? flockOf(svg) : { birds: 0 }
+      const fx = photo ? weatherOf(svg) : 0
+      if (fx > 0 && flock.birds > 0) return <Shader module="./shaders/photo-sky.ts" values={{ ...values, ...flock, fx }}>{picture}</Shader>
+      if (fx > 0) return <Shader module="./shaders/photo-weather.ts" values={{ ...values, fx }}>{picture}</Shader>
       if (flock.birds > 0) return <Shader module="./shaders/photo-flock.ts" values={{ ...values, ...flock }}>{picture}</Shader>
       if (photo) return <Shader module="./shaders/photo.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-custom') return <Shader module="./shaders/custom.ts" values={values}>{picture}</Shader>

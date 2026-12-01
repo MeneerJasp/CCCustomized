@@ -2,7 +2,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { BgGroup, Look, LookBackdrop, MyScene } from '../types'
-import { flockOf, withBirds } from './backdrop'
+import type { Weather } from './backdrop'
+import { flockOf, weatherOf, WEATHERS, withBirds, withWeather } from './backdrop'
 import { cover } from './cover'
 import { loadLook } from './look'
 import { sceneKit } from './scene-kit'
@@ -39,9 +40,22 @@ const BIRDS: [string, number, number][] = [
   ['Lots', 16, 16],
 ]
 
-/** Gives a photo of My backgrounds that many gulls, kept with it in My backgrounds and shown now (Undo steps back). */
-async function setBirds($: EngineInterface, m: MyScene, birds: number): Promise<void> {
-  const svg = withBirds(m.svg, birds)
+/** The Weather row for a photo: each choice's name, what it draws (none for Off) and what it says. */
+const WEATHER_CHIPS: [string, Weather | undefined, string][] = [
+  ['Off', undefined, 'Add weather over your photo.'],
+  ['Rain', 'rain', 'Rain streaks past, harder while Claude works.'],
+  ['Snow', 'snow', 'Snow drifts down, the nearest flakes large and soft.'],
+  ['Petals', 'petals', 'Blossom petals tumble down on the breeze.'],
+  ['Fireflies', 'fireflies', 'Fireflies wander and blink low over the ground.'],
+  ['Embers', 'embers', 'Embers rise from below and flicker.'],
+  ['Mist', 'mist', 'Mist drifts low over the ground.'],
+]
+
+/**
+ * Puts a photo of My backgrounds back with its gulls or weather changed: kept with it in My backgrounds and shown now
+ * (Undo steps back).
+ */
+async function redraw($: EngineInterface, m: MyScene, svg: string): Promise<void> {
   if (svg === m.svg) return
   await $.store.set('myScenes', (await readMyScenes($)).map(x => (x.id === m.id ? { ...x, svg } : x)))
   await applyBackdrop($, { scene: 'ccc-custom', name: m.name, svg }, m.name)
@@ -94,8 +108,8 @@ async function setGroup($: EngineInterface, group: BgGroup | 'mine'): Promise<vo
 /** Which card the stored background is: 'none', a library id or a My backgrounds id; null when none matches. */
 function currentCard(backdrop: LookBackdrop | undefined, mine: MyScene[]): string | null {
   if (backdrop === undefined) return 'none'
-  // A photo is the same card whatever its gulls, so Undo after a Birds change still finds it.
-  const drawing = (svg?: string) => (svg !== undefined && isPhoto(svg) ? withBirds(svg, 0) : svg)
+  // A photo is the same card whatever its gulls and weather, so Undo after a Birds or Weather change still finds it.
+  const drawing = (svg?: string) => (svg !== undefined && isPhoto(svg) ? withWeather(withBirds(svg, 0), undefined) : svg)
   if ('scene' in backdrop) return backdrop.scene === 'ccc-custom' ? (mine.find(m => drawing(m.svg) === drawing(backdrop.svg))?.id ?? null) : backdrop.scene.slice(4)
   const json = JSON.stringify(backdrop)
   return BACKGROUNDS.find(b => JSON.stringify(b.backdrop) === json)?.id ?? null
@@ -207,9 +221,10 @@ export async function backgroundsView(
   // The quality row shows while a Live background is in use.
   const liveOn = BACKGROUNDS.find(b => b.id === current && b.group === 'live')
   const quality = liveOn ? ((await read($, qualityAtom))[liveOn.id] ?? 3) : 3
-  // The Birds row shows while a converted photo of My backgrounds is in use, where pictures are drawn.
+  // The Birds and Weather rows show while a converted photo of My backgrounds is in use, where pictures are drawn.
   const photoOn = opts.canDraw ? mine.find(m => m.id === current && isPhoto(m.svg)) : undefined
   const birds = photoOn ? flockOf(photoOn.svg).birds : 0
+  const weather = photoOn ? WEATHERS[weatherOf(photoOn.svg) - 1] : undefined
   const chips: [BgGroup | 'mine', string][] = [...BG_GROUPS, ...(mine.length > 0 ? [['mine', 'My backgrounds'] as [BgGroup | 'mine', string]] : [])]
   const gallery = (
     <Box key="bg-gallery" flexDirection="column" gap={1}>
@@ -249,12 +264,30 @@ export async function backgroundsView(
                 key={`bg-birds:${count}`}
                 label={label}
                 {...chip(birds <= most && birds > (BIRDS[i - 1]?.[2] ?? -1))}
-                onPress={() => setBirds($, photoOn, count)}
+                onPress={() => redraw($, photoOn, withBirds(photoOn.svg, count))}
               />
             ))}
           </Box>
           <Text dimColor>
             {birds > 0 ? 'Gulls fly across your photo, near and far. They veer away from your mouse and climb when you click.' : 'Add gulls flying across your photo.'}
+          </Text>
+        </Box>
+      )}
+      {photoOn && (
+        <Box key="bg-weather" flexDirection="column">
+          <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
+            <Text dimColor>Weather</Text>
+            {WEATHER_CHIPS.map(([label, kind]) => (
+              <Button
+                key={`bg-weather:${kind ?? 'off'}`}
+                label={label}
+                {...chip(kind === weather)}
+                onPress={() => redraw($, photoOn, withWeather(photoOn.svg, kind))}
+              />
+            ))}
+          </Box>
+          <Text dimColor>
+            {(WEATHER_CHIPS.find(([, kind]) => kind === weather)?.[2] ?? '') + (weather ? ' It parts around your mouse.' : '')}
           </Text>
         </Box>
       )}

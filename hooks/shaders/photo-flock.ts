@@ -29,21 +29,27 @@ import type { Buffer } from 'claude-code/shader'
 // A photo can also have a flock of gulls flying across it (see flight): the app plays a shader only with nothing
 // beside it, so anything moving over the photo has to be drawn here. They cost every pixel something, so they are drawn
 // by photo-flock.ts alone: tools/make-photo-flock.mjs writes it from this file with FLOCK 1, and backdrop.tsx gives it
-// to a photo with a flock. Edit this file, then run that.
+// to a photo with a flock. Weather (rain, snow, petals, fireflies, embers or mist, see weather) is drawn the same way,
+// by photo-weather.ts (WEATHER 1), or photo-sky.ts with gulls too (FLOCK 1 and WEATHER 1), which that script writes
+// too. Edit this file, then run that.
 
 /** 1 in photo-flock.ts: the gulls are drawn. The compiler folds it, so here they cost nothing. */
 const FLOCK = 1
+/** 1 in photo-weather.ts and photo-sky.ts: the weather is drawn (see weather). Folded away here too. */
+const WEATHER = 0
 /** The most gulls a flock has, in three groups (see flight). */
 const MAX_BIRDS = 16
 /** The flock's tiles, in photo pixels (see aim): a whole number of them across and down. */
 const TILE = 30
 /** The texel of aim that holds no gull. */
 const NONE = 2 + 2 * MAX_BIRDS
+/** aim's first texel of the weather's numbers this frame (see sky). */
+const SKY = NONE + 1
 // The flock (backdrop.tsx reads it off the drawing): how many birds; the middle of the band they fly in and its half
 // height, as fractions of the photo's height from the top; the largest wingspan, as a fraction of its width; their
 // colour in 10 bits, red 3, green 4, blue 3 (the app rounds a value to about 1024 steps of its range, so 0xRRGGBB came
-// out as 0xRR0000). None for any other photo.
-const v = values({ q: [0, 4], busy: [0, 1], birds: [0, MAX_BIRDS], flockY: [0, 1], flockH: [0, 0.5], flockW: [0, 0.2], ink: [0, 1023] })
+// out as 0xRR0000). None for any other photo. Then its weather, fx (see weather). Eight values, the most a shader has.
+const v = values({ q: [0, 4], busy: [0, 1], birds: [0, MAX_BIRDS], flockY: [0, 1], flockH: [0, 0.5], flockW: [0, 0.2], ink: [0, 1023], fx: [0, 15] })
 
 // Must match tools/photo-to-background.html: the literals below. Everything else is worked out from them, as the
 // converter does, so a change of grid cannot leave a stale offset behind (one did: the coefficients read from the
@@ -1151,6 +1157,29 @@ function flight(i: number): { at: vec4; pose: vec4 } {
   return { at: here ? vec4(x, y, max(s, 1), 0.45 * (1 - depth)) : vec4(-1e5, 0, 1, 0), pose: here ? pose : vec4(0, 0, 0.42, 0) }
 }
 
+/** For the weather (see weather): rain's number, snow's, petals', fireflies' or embers'. */
+const pick = (rain: number, snow: number, petals: number, fireflies: number, embers: number): number =>
+  v.fx < 1.5 ? rain : v.fx < 2.5 ? snow : v.fx < 3.5 ? petals : v.fx < 4.5 ? fireflies : embers
+
+/**
+ * The weather's numbers this frame, aim's texel SKY + `k`, worked out once here rather than at every pixel (see fall):
+ * 0 a near cell's width and height and a near one's half width and half height (photo pixels); 1 its speed across and
+ * down (pixels a second), how far it sways and how many cells hold one; 2 how far past its size it reaches (its glow),
+ * how opaque it is, how bright it glows and how soft its edge is; 3 1 for rain, petals, fireflies or embers; 4 its
+ * colour; 5 to 7 where each layer's grid has drifted (near to far), wrapped after 256 cells so the numbers stay small.
+ */
+function sky(k: number): vec4 {
+  const size = vec4(pick(30, 70, 150, 150, 90), pick(170, 70, 150, 150, 90), pick(0.9, 3.2, 9, 3.4, 2.6), pick(30, 3.2, 5.5, 3.4, 2.6))
+  const move = vec4(pick(-90, 16, 55, 0, 8), pick(1500, 65, 70, 0, -60), pick(0, 13, 30, 24, 12), pick(0.5, 0.5, 0.35, 0.5, 0.45))
+  const depth = k < 5.5 ? 1 : k < 6.5 ? 0.62 : 0.38
+  const span = vec2(vec2(size.xy) * (depth * 256))
+  const drift = vec2(vec2(fract(vec2(vec2(move.xy) * (depth * time * (1 - still))) / span)) * span - (k - 5) * 41)
+  const kind = vec4(pick(1, 1, 1, 4, 4), pick(0.3, 0.9, 0.95, 0, 0), pick(0, 0, 0, 1.3, 1.5), pick(1, 2, 1, 1, 1))
+  const is = vec4(v.fx < 1.5 ? 1 : 0, v.fx > 2.5 && v.fx < 3.5 ? 1 : 0, v.fx > 3.5 && v.fx < 4.5 ? 1 : 0, v.fx > 4.5 ? 1 : 0)
+  const col = vec4(pick(0.8, 1, 1, 0.86, 1), pick(0.86, 1, 0.8, 1, 0.62), pick(0.95, 1, 0.88, 0.42, 0.26), 0)
+  return k < 0.5 ? size : k < 1.5 ? move : k < 2.5 ? kind : k < 3.5 ? is : k < 4.5 ? col : vec4(drift, 0, 0)
+}
+
 /**
  * The pointer, in two texels (one pass, so the decoding can have another). Texel 0: xy where the pointer is, eased, in
  * points; z how present it is, 0 to 1, eased in and out. Texel 1, the latest press: xy where, z how long ago, w 1 if
@@ -1158,10 +1187,11 @@ function flight(i: number): { at: vec4; pose: vec4 } {
  * pointer, which slower graphics cards paid for in resolution. With FLOCK, the rest of the row holds each gull (see
  * flight), its `at` and then its `pose`, and NONE onward none. Under that row the photo in tiles of TILE pixels,
  * each holding the texels of the first four gulls whose box this frame reaches into it, the near group first (NONE
- * for none): a pixel draws those alone, not the whole flock. A fifth loses its part there: in 400 frames of 15 gulls,
+ * for none): a pixel draws those alone, not the whole flock. With WEATHER, the row from SKY on holds the weather's numbers
+ * (see sky). A fifth loses its part there: in 400 frames of 15 gulls,
  * 22 pixels in two frames, a far gull's behind nearer ones.
  */
-const aim: Buffer = buffer({ size: [2 + FLOCK * (1920 / TILE - 2), 1 + FLOCK * (1080 / TILE)], float: 32 }, p => {
+const aim: Buffer = buffer({ size: [2 + (FLOCK + WEATHER > 0.5 ? 1 : 0) * (1920 / TILE - 2), 1 + FLOCK * (1080 / TILE)], float: 32 }, p => {
   let out = vec4(0, 0, 9, 0)
   if (FLOCK > 0.5 && p.cell.y > 0.5) {
     const mid = vec2(vec2(p.cell.x, p.cell.y - 1) * TILE + TILE / 2)
@@ -1199,6 +1229,8 @@ const aim: Buffer = buffer({ size: [2 + FLOCK * (1920 / TILE - 2), 1 + FLOCK * (
     for (const q of pointers) {
       if (q.down > 0.5 && q.age < out.z) out = vec4(vec2(q.at), q.age, 1)
     }
+  } else if (WEATHER > 0.5 && p.cell.x > SKY - 0.5) {
+    out = sky(p.cell.x - SKY)
   } else if (FLOCK > 0.5) {
     out = vec4(-1e5, 0, 1, 0)
     for (let i = 0; i < MAX_BIRDS; i++) {
@@ -1262,6 +1294,81 @@ function flock(uv: vec2, base: vec3): vec3 {
   return vec3(mix(base, ink, cover))
 }
 
+/**
+ * One layer of the weather at `at` (photo pixels, y down) at time `t`, `depth` 1 near to 0.38 far (smaller, slower,
+ * fainter): how much a drop, flake or petal covers the pixel (x), and how bright a firefly's or ember's glow is (y).
+ * Each cell of a grid that drifts with the weather (`drift`, see sky) holds one or none, somewhere of its own in the
+ * cell, swaying, and stays inside it, so no neighbour need be looked at. `size`, `move`, `kind` and `is` are sky's
+ * texels 0 to 3. Worked out cheaply: a slower graphics card pays for every pixel of it.
+ */
+function fall(at: vec2, depth: number, seed: number, t: number, size: vec4, move: vec4, kind: vec4, is: vec4, drift: vec4): vec2 {
+  const cell = vec2(vec2(size.xy) * depth)
+  const q = vec2(at - vec2(drift.xy))
+  const n = vec2(floor(q / cell))
+  const c = vec2(n - floor(n / 256) * 256)
+  const h = hash(c.x * 0.618 + c.y * 7.31 + seed * 3.97)
+  const h2 = fract(h * 37.3)
+  const h3 = fract(h * 91.7)
+  const r = vec2(vec2(size.zw) * depth)
+  const reach = vec2(r * kind.x + move.z * depth + 2)
+  const mid = vec2(vec2(n + 0.5) * cell + vec2(vec2(h2, h3) - 0.5) * vec2(cell - reach * 2))
+  // It sways (a firefly wanders up and down too); a petal turns edge on at the end of each sway.
+  const sway = sin(t * (0.5 + 0.6 * h3) + 6.2832 * h2)
+  const wander = abs(fract(t * (0.3 + 0.3 * h2) + h3) * 2 - 1) * 2 - 1
+  const local = vec2(q - vec2(mid.x + move.z * depth * sway, mid.y + is.z * move.z * depth * wander))
+  // Rain slants with its wind; each petal lies at its own angle.
+  const tilt = vec2(mix(vec2(1, 0), normalize(vec2(h2 - 0.5, h3 - 0.5 + 0.001)), is.y))
+  const lx = local.x + local.y * 0.06 * is.x
+  const e = vec2((lx * tilt.x + local.y * tilt.y) / r.x, (local.y * tilt.x - lx * tilt.y) / (r.y * (1 - 0.55 * is.y * abs(sway))))
+  const d2 = dot(e, e)
+  const solid = clamp(0.5 + (1 - d2) * (0.5 * min(r.x, r.y) / kind.w), 0, 1)
+  const glow = max(1 / (1 + 2 * d2) - 0.03, 0)
+  const on = step(h, move.w * (1 + 0.35 * v.busy))
+  // Fireflies blink, low over the ground; embers flicker, thick near the bottom and thinning as they rise.
+  const f = sin(t * (0.7 + 8 * is.w) * (1 + 0.6 * h3) + 6.2832 * h2)
+  const down = at.y / 1080
+  const blink = is.z * smoothstep(-0.3, 0.8, f) * smoothstep(0.15, 0.55, down) + is.w * (0.65 + 0.35 * f) * smoothstep(0.05, 0.85, down)
+  return vec2(solid * kind.y * (0.5 + 0.5 * depth) * on, glow * blink * kind.z * (0.45 + 0.55 * depth) * on)
+}
+
+/** 0 to 1, smooth, for `p` (y down), the same every frame; it repeats every 64 across, so it can drift forever. */
+function smooth(p: vec2): number {
+  const i = vec2(floor(p))
+  const f = vec2(p - i)
+  const u = vec2(f * f * (vec2(3) - f * 2))
+  const x0 = i.x - floor(i.x / 64) * 64
+  const x1 = x0 + 1 - floor((x0 + 1) / 64) * 64
+  const y = i.y * 57
+  return mix(mix(hash(x0 + y), hash(x1 + y), u.x), mix(hash(x0 + y + 57), hash(x1 + y + 57), u.x), u.y)
+}
+
+/**
+ * The weather over the photo at `uv`, from the drawing's data-weather (backdrop.tsx weatherOf passes it as fx): 1
+ * rain, 2 snow, 3 petals, 4 fireflies, 5 embers, 6 mist. Three layers of falling things, near to far, or mist drifting
+ * low over the ground. The pointer (`a`, aim's texel 0) parts it, and it moves with the photo's own ripple. More falls
+ * while Claude works. Still under Reduce Motion. Drawn over the photo and its gulls.
+ */
+function weather(uv: vec2, base: vec3, a: vec4): vec3 {
+  const t = time * (1 - still)
+  const plain = vec2(uv.x * 1920, (1 - uv.y) * 1080)
+  const away = vec2(plain - photoPoint(vec2(a.xy)))
+  const at = vec2(plain - away * (0.35 * a.z * exp(-dot(away, away) / 22500)))
+  const size = aim.at(vec2(SKY, 0))
+  const move = aim.at(vec2(SKY + 1, 0))
+  const kind = aim.at(vec2(SKY + 2, 0))
+  const is = aim.at(vec2(SKY + 3, 0))
+  const col = vec3(aim.at(vec2(SKY + 4, 0)).rgb)
+  const near = fall(at, 1, 0, t, size, move, kind, is, aim.at(vec2(SKY + 5, 0)))
+  const middle = fall(at, 0.62, 1, t, size, move, kind, is, aim.at(vec2(SKY + 6, 0)))
+  const far = fall(at, 0.38, 2, t, size, move, kind, is, aim.at(vec2(SKY + 7, 0)))
+  const cover = 1 - (1 - near.x) * (1 - middle.x) * (1 - far.x)
+  const lit = vec3(mix(base, col, cover) + col * (near.y + middle.y + far.y))
+  // Mist: one smooth noise drifting across, warped by a slow wave so it doesn't look like a grid.
+  const p = vec2(at.x / 420 + fract((t * 0.02) / 64) * 64, at.y / 230 + 0.6 * sin(at.x / 300 + t * 0.07))
+  const fog = smoothstep(0.3, 0.85, smooth(p)) * smoothstep(0.2, 0.95, at.y / 1080) * 0.5 * (1 + 0.2 * v.busy)
+  return vec3(clamp(vec3(v.fx > 5.5 ? mix(base, vec3(0.78, 0.8, 0.84), fog) : lit), vec3(0), vec3(1)))
+}
+
 export default shader({
   fps: 30,
   passes: [
@@ -1310,7 +1417,8 @@ export default shader({
       const d = vec2(at - vec2(a.xy))
       const lit = exp(-dot(d, d) / (2 * 170 * 170)) * a.z * 0.08 * step(2.5, v.q)
       const lens = vec3(sharpAt(uv) * (1 + lit))
-      return vec4(FLOCK > 0.5 && v.birds > 0.5 ? flock(uv, lens) : lens, 1)
+      const birds = vec3(FLOCK > 0.5 && v.birds > 0.5 ? flock(uv, lens) : lens)
+      return vec4(WEATHER > 0.5 && v.fx > 0.5 ? weather(uv, birds, a) : birds, 1)
     }),
   ],
 })

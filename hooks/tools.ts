@@ -10,8 +10,10 @@ import { loadLook, mergeLook, validateLook } from './look'
 import { FAMILIES, FAMILY_NAMES, THEMES } from './library'
 import { applyRef, changeLook, lookFor, readStudio } from './studio-state'
 import { keepMyScene, readMyScenes } from './backgrounds'
+import type { Weather } from './backdrop'
+import { WEATHERS, withBirds, withWeather } from './backdrop'
 import { BACKGROUNDS } from './scene-library'
-import { MAX_SVG } from './scenes'
+import { isPhoto, MAX_SVG } from './scenes'
 import { applyAndSave, applyLook, type ApplyResult, controlledBy } from './theme'
 
 const othersAtom = atom({ plugin: 'cccustomized', key: 'others' } as const, null as Others)
@@ -27,7 +29,7 @@ export const answer = (value: unknown): ToolAnswer => ({
 })
 export const refuse = (text: string): ToolAnswer => ({ isError: true, result: `cccustomized: ${text}` })
 
-const LOOK_DESCRIPTION = `Change how the Claude app looks: colours, background, conversation fonts and message boxes. Everything is checked before it is applied; a refused value names its field and the allowed range, and the current look stays.
+const LOOK_DESCRIPTION = `Change how the Claude app looks: colours, background, conversation fonts and message boxes. Values are checked first; a refusal names the field and range, and the current look stays.
 
 Actions:
 - {"action":"get"}: the stored look, theme names, the background library and My backgrounds, ready-made looks (a whole mood: theme, Live background and type; set one's look to apply it), example looks, which attributes another visual mod controls, and whether a change is pending.
@@ -41,7 +43,7 @@ Look fields (all optional except v):
 - seed: "#rrggbb", a whole theme (both modes) made from that one colour. Use preset or seed, not both; colors then fine-tunes on top.
 - colors: { label, roles: {accent,danger,success,warning,pro: "#rrggbb"}, light|dark: { anchors: {surface-0..surface-3, text-primary, text-secondary, text-muted: "#rrggbb"}, git: {added,removed,modified,merged,closed,conflicting,draft} }, only: light|dark, codeTheme: {light,dark}, contrast: "more" }. surface-0 is the page and the darkest surface in both modes; text-primary needs strong contrast or Desktop won't paint the palette.
 - backdrop: exactly one of {color}, {gradient}, {vector}, or {scene, glass: {blur 0–64, opacity 0–1, tint "#rrggbb"} | false}. scene: a library scene (${BACKGROUNDS.filter(b => 'scene' in b.backdrop).map(b => b.id).join(', ')}, as ccc-<id>) or ccc-custom.
-- To make the person a background ("make me an animated background of ..."): scene "ccc-custom", name (a few words), svg: pure vector SVG (max 131072 chars; no images, scripts, links, url() except url(#id), fonts or data), viewBox with preserveAspectRatio="xMidYMid slice", slow CSS animation (10 s or more a cycle, nothing flashing) in its own <style>, a light version via @media (prefers-color-scheme: light), finished-looking when still, subjects off the centre and the bottom. It is kept in their My backgrounds. A photo file: the cccustomized photo-background skill converts it to an .svg; give that path as svgFile in place of svg (this tool reads the file; never read or paste it, about 125,000 characters), with a name. Its id="ccc-photo" makes it play as the photo, sharp and live. Videos cannot be shown: redraw what they show as vector shapes.
+- To make the person a background ("make me an animated background of ..."): scene "ccc-custom", name (a few words), svg: pure vector SVG (max 131072 chars; no images, scripts, links, url() except url(#id), fonts or data), viewBox with preserveAspectRatio="xMidYMid slice", slow CSS animation (10 s or more a cycle, nothing flashing) in its own <style>, a light version via @media (prefers-color-scheme: light), finished-looking when still, subjects off the centre and the bottom. It is kept in their My backgrounds; backdrop {mine: id} puts one back. A photo file: the cccustomized photo-background skill converts it to an .svg; give that path as svgFile in place of svg (this tool reads it; never read or paste it), with a name. A photo can have weather and gulls: backdrop {weather: ${WEATHERS.join('|')}|none, birds: 0–16} (alone, they change the photo in use). Videos cannot be shown: redraw what they show as vector shapes.
 - style: parts Text, Heading (type only), UserMessage, AssistantMessage (type, box, rotate; one rule or a list of up to 4), ToolUse (box, color, fontFamily). Type: color, fontFamily ["sans"|"serif"|"mono"|"code"|"cursive"], fontSize 11–28, fontWeight regular|medium|semibold|bold, italic, letterSpacing −1–4, lineHeight 12–48 (≥ fontSize). Box: backgroundColor, fill, radius 0–64 (or four), borderColor, borderWidth 0–8, shadow {x,y,blur,color}|"none", padding 0–48 (paddingX/Y/Top/Right/Bottom/Left). rotate −3–3.
 - sound: ThemeSound (ambience and cues); overrideColorScheme: light|dark.
 Colours are "#rrggbb", "#rrggbbaa" or a theme colour name (surface-1, text-primary, ...).
@@ -111,6 +113,36 @@ async function readSvgFile($: EngineInterface, look: unknown): Promise<{ look: u
   return { look: { ...(look as object), backdrop: { ...rest, svg } } }
 }
 
+/**
+ * A background of My backgrounds by id or name (backdrop.mine), and weather and gulls for a photo (backdrop.weather,
+ * backdrop.birds), written into its drawing: that one, the one given, or the photo in use when the backdrop gives
+ * none. `was` is the stored drawing they change, so My backgrounds keeps one entry.
+ */
+async function readExtras($: EngineInterface, look: unknown): Promise<{ look: unknown; was?: string } | { error: string }> {
+  const backdrop = typeof look === 'object' && look !== null ? (look as { backdrop?: unknown }).backdrop : undefined
+  if (typeof backdrop !== 'object' || backdrop === null || !('weather' in backdrop || 'birds' in backdrop || 'mine' in backdrop)) return { look }
+  const { weather, birds, mine, ...rest } = backdrop as Record<string, unknown>
+  if (weather !== undefined && weather !== 'none' && !WEATHERS.includes(weather as Weather)) return { error: `look.backdrop.weather: one of ${WEATHERS.join(', ')} or none` }
+  if (birds !== undefined && !(typeof birds === 'number' && Number.isInteger(birds) && birds >= 0 && birds <= 16)) return { error: 'look.backdrop.birds: a whole number from 0 to 16' }
+  const given = typeof rest.svg === 'string' ? rest.svg : undefined
+  let saved: { name: string; svg: string } | undefined
+  if (mine !== undefined) {
+    const all = await readMyScenes($)
+    saved = all.find(m => m.id === mine || m.name.toLowerCase() === String(mine).toLowerCase())
+    if (saved === undefined) return { error: `look.backdrop.mine: one of ${all.map(m => `${m.id} (${m.name})`).join(', ') || 'none: My backgrounds is empty'}` }
+    if (given !== undefined) return { error: 'look.backdrop: mine or svg, not both' }
+  }
+  const stored = loadLook(await $.store.get('look'))?.backdrop
+  const inUse = stored && 'scene' in stored && stored.scene === 'ccc-custom' ? stored : undefined
+  const svg = saved?.svg ?? given ?? inUse?.svg
+  if (svg === undefined || ((weather !== undefined || birds !== undefined) && !isPhoto(svg))) return { error: 'look.backdrop: weather and birds go on a converted photo (svgFile, mine, or the photo in use)' }
+  let drawn = svg
+  if (weather !== undefined) drawn = withWeather(drawn, weather === 'none' ? undefined : (weather as Weather))
+  if (birds !== undefined) drawn = withBirds(drawn, birds as number)
+  if (given !== undefined) return { look: { ...(look as object), backdrop: { ...rest, svg: drawn } } }
+  return { look: { ...(look as object), backdrop: { scene: 'ccc-custom', name: saved?.name ?? inUse?.name ?? 'My background', ...rest, svg: drawn } }, was: svg }
+}
+
 const say = (result: Exclude<ApplyResult, { error: string }>, done: string): string =>
   result.applied
     ? `${done}${result.dropped.length > 0 ? ` This app version can't use ${result.dropped.join(' and ')}; the rest is applied.` : ''}`
@@ -138,7 +170,9 @@ export function registerTools(on: On): void {
       case 'set': {
         const filed = await readSvgFile($, input.look)
         if ('error' in filed) return refuse(filed.error)
-        const given = validateLook(filed.look)
+        const extra = await readExtras($, filed.look)
+        if ('error' in extra) return refuse(extra.error)
+        const given = validateLook(extra.look)
         if (!given.ok) return refuse(`look.${given.error}`)
         const ref = given.value.preset !== undefined ? ({ kind: 'library', id: given.value.preset } as const) : given.value.seed !== undefined ? ({ kind: 'seed', seed: given.value.seed } as const) : null
         // A theme on its own goes the studio's way: undoable there, and listed under Recent.
@@ -156,7 +190,12 @@ export function registerTools(on: On): void {
         if ('error' in result) return refuse(result.error)
         // A background Claude drew is kept in the person's My backgrounds.
         const drawn = checked.value.backdrop
-        if (drawn && 'scene' in drawn && drawn.scene === 'ccc-custom' && drawn.svg) await keepMyScene($, drawn.name ?? 'My background', drawn.svg)
+        if (drawn && 'scene' in drawn && drawn.scene === 'ccc-custom' && drawn.svg) {
+          // Weather or gulls put on the photo in use change its entry rather than adding another.
+          const now = drawn.svg
+          if (extra.was !== undefined) await $.store.set('myScenes', (await readMyScenes($)).map(m => (m.svg === extra.was ? { ...m, svg: now } : m)))
+          await keepMyScene($, drawn.name ?? 'My background', now)
+        }
         return answer(say(result, 'Applied.'))
       }
       case 'reset': {

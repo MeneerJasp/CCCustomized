@@ -102,6 +102,24 @@ test('a photo with a flock gets the photo shader that draws its gulls; a photo w
   expect(flockOf('<svg data-flock="3 0.5 0.1 0.05 #ff8800"/>').ink).toBe((7 << 7) | (8 << 3))
 })
 
+test('a photo with weather gets the shader that draws it', async ($, on) => {
+  const SNOW = PHOTO.replace('<svg xmlns', '<svg data-weather="snow" xmlns')
+  world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Landscape', svg: SNOW } } })
+  await start($)
+  const ui = await $.ui.mount(backdrop('ccc-custom'))
+  expect((await ui.find({ type: 'Shader' }))?.props).toMatchObject({ module: 'hooks/shaders/photo-weather.ts', values: { q: 3, busy: 0, fx: 2 } })
+  await ui.unmount()
+})
+
+test('a photo with weather and a flock gets the shader that draws both', async ($, on) => {
+  const BOTH = PHOTO.replace('<svg xmlns', '<svg data-flock="6 0.31 0.04 0.044 #050525" data-weather="snow" xmlns')
+  world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Landscape', svg: BOTH } } })
+  await start($)
+  const both = await $.ui.mount(backdrop('ccc-custom'))
+  expect((await both.find({ type: 'Shader' }))?.props).toMatchObject({ module: 'hooks/shaders/photo-sky.ts', values: { birds: 6, fx: 2 } })
+  await both.unmount()
+})
+
 test('a photo converted before its detail was drawn as Braille shows as the plain photo on desktop, which the photo shader could not read', async ($, on) => {
   world(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Landscape', svg: OLD_PHOTO } } })
   await start($)

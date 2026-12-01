@@ -1,5 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
+import { withBirds, withWeather } from '../hooks/backdrop'
 import { BACKGROUNDS } from '../hooks/scene-library'
+import type { Look } from '../types'
 import type { On, Register } from 'claude-code'
 
 import { openStudio, start as begin, world } from './helpers'
@@ -160,6 +162,49 @@ test('a mod caller cannot use the look tool', WITH_OTHER, async ($, on) => {
   await $.tool.call({ tool: 'OtherUsesLook' } as never)
   expect(logs.join('\n')).toContain('only Claude')
   expect(logs.join('\n')).toContain('"isError":true')
+})
+
+test('Claude can put weather and gulls on the photo in use: its My backgrounds entry changes, no copy is added', async ($, on) => {
+  const photo = '<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" viewBox="0 0 320 200"><rect width="320" height="200" fill="#336699"/></svg><svg id="ccc-data" viewBox="0 0 255 10"><rect width="255" height="10"/></svg></svg>'
+  const { stored } = engine(on, { look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Harbour', svg: photo } }, myScenes: [{ id: 'my-1', name: 'Harbour', svg: photo }] })
+  await start($)
+  const set = (backdrop: Record<string, unknown>) => $.tool.call({ tool: 'mcp__cccustomized__look', action: 'set', merge: true, look: { v: 1, backdrop } } as never)
+  await set({ weather: 'rain', birds: 6 })
+  const both = withBirds(withWeather(photo, 'rain'), 6)
+  expect((stored.look as Look).backdrop).toMatchObject({ scene: 'ccc-custom', name: 'Harbour', svg: both })
+  expect(stored.myScenes).toEqual([{ id: 'my-1', name: 'Harbour', svg: both }])
+  await set({ weather: 'none' })
+  expect((stored.look as Look).backdrop).toMatchObject({ svg: withBirds(photo, 6) })
+  expect((stored.myScenes as unknown[]).length).toBe(1)
+  const before = stored.look
+  await set({ weather: 'hail' })
+  await set({ birds: 17 })
+  expect(stored.look).toEqual(before)
+})
+
+test('Claude can put a background of My backgrounds back by id or name, with weather if it is a photo', async ($, on) => {
+  const photo = '<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" viewBox="0 0 320 200"><rect width="320" height="200" fill="#336699"/></svg><svg id="ccc-data" viewBox="0 0 255 10"><rect width="255" height="10"/></svg></svg>'
+  const drawn = '<svg viewBox="0 0 10 10" xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10" fill="#123456"/></svg>'
+  const { stored } = engine(on, { myScenes: [{ id: 'my-1', name: 'Harbour', svg: photo }, { id: 'my-2', name: 'Waves', svg: drawn }] })
+  await start($)
+  const set = (backdrop: Record<string, unknown>) => $.tool.call({ tool: 'mcp__cccustomized__look', action: 'set', merge: true, look: { v: 1, backdrop } } as never)
+  await set({ mine: 'my-2' })
+  expect((stored.look as Look).backdrop).toEqual({ scene: 'ccc-custom', name: 'Waves', svg: drawn })
+  await set({ mine: 'harbour', weather: 'mist' })
+  expect((stored.look as Look).backdrop).toMatchObject({ scene: 'ccc-custom', name: 'Harbour', svg: withWeather(photo, 'mist') })
+  expect(stored.myScenes).toHaveLength(2)
+  expect(stored.myScenes).toContainEqual({ id: 'my-1', name: 'Harbour', svg: withWeather(photo, 'mist') })
+  const before = stored.look
+  await set({ mine: 'my-9' })
+  await set({ mine: 'my-2', weather: 'snow' })
+  expect(stored.look).toEqual(before)
+})
+
+test('weather needs a converted photo', async ($, on) => {
+  const { stored } = engine(on, { look: { v: 1, backdrop: { scene: 'ccc-live-tide' } } })
+  await start($)
+  await $.tool.call({ tool: 'mcp__cccustomized__look', action: 'set', look: { v: 1, backdrop: { weather: 'snow' } } } as never)
+  expect((stored.look as Look).backdrop).toEqual({ scene: 'ccc-live-tide' })
 })
 
 test('both tool descriptions stay under 4096 characters, all the model reads', async ($, on) => {

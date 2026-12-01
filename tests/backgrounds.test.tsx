@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { withBirds } from '../hooks/backdrop'
+import { weatherOf, withBirds, withWeather } from '../hooks/backdrop'
 import { BACKGROUNDS } from '../hooks/scene-library'
 import { SCENES } from '../hooks/scenes'
 import type { Look } from '../types'
@@ -162,6 +162,38 @@ test('a photo in use shows a Birds row: a choice gives it gulls, kept in My back
   await ui.unmount()
 })
 
+test('a photo in use shows a Weather row: a choice is kept with it in My backgrounds, Off takes it away, and Undo finds its card', async ($, on) => {
+  const photo = `<svg xmlns="http://www.w3.org/2000/svg"><svg id="ccc-photo" viewBox="0 0 320 200"><rect width="320" height="200" fill="#336699"/></svg><svg id="ccc-data" viewBox="0 0 255 10"><rect width="255" height="10"/></svg></svg>`
+  const { stored } = world(on, { myScenes: [{ id: 'my-1', name: 'Harbour', svg: photo }], look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Harbour', svg: photo } } })
+  await start($)
+  const ui = await openBackgrounds($)
+  expect((await ui.find({ key: 'bg-weather:off' }))?.props).toMatchObject({ variant: 'secondary' })
+  await ui.press({ key: 'bg-weather:snow' })
+  const snowy = photo.replace('<svg xmlns', '<svg data-weather="snow" xmlns')
+  expect(backdropOf(stored)).toMatchObject({ scene: 'ccc-custom', svg: snowy })
+  expect(stored.myScenes).toEqual([{ id: 'my-1', name: 'Harbour', svg: snowy }])
+  expect((await ui.find({ key: 'bg-weather:snow' }))?.props).toMatchObject({ variant: 'secondary' })
+  expect(await ui.find({ text: /Snow drifts down.*parts around your mouse/ })).toBeDefined()
+  // Another kind replaces it; gulls and weather go together.
+  await ui.press({ key: 'bg-weather:rain' })
+  await ui.press({ key: 'bg-birds:6' })
+  expect(weatherOf(String((backdropOf(stored) as { svg: string }).svg))).toBe(1)
+  await ui.press({ key: 'bg-weather:off' })
+  expect(backdropOf(stored)).toMatchObject({ svg: withBirds(photo, 6) })
+  await ui.press({ key: 'undo' })
+  expect((await ui.find({ key: 'bg:my-1' }))?.text).toContain('✓')
+  await ui.unmount()
+})
+
+test('weather is read off and written into a drawing\'s root, and anything else there is kept', () => {
+  const root = '<svg data-flock="6 0.2 0.05 0.04 #000000" xmlns="http://www.w3.org/2000/svg"><g data-weather="rain"/></svg>'
+  expect(weatherOf(root)).toBe(0)
+  expect(weatherOf(withWeather(root, 'mist'))).toBe(6)
+  expect(withWeather(withWeather(root, 'mist'), 'petals')).toBe(root.replace('<svg ', '<svg data-weather="petals" '))
+  expect(withWeather(withWeather(root, 'embers'), undefined)).toBe(root)
+  expect(weatherOf('<svg data-weather="hail"/>')).toBe(0)
+})
+
 test("Birds keeps a photo's own band and colour, and shows only for photos", async ($, on) => {
   const own = `<svg data-flock="15 0.31 0.045 0.044 #050525" xmlns="http://www.w3.org/2000/svg">`
   expect(withBirds(`${own}</svg>`, 6)).toBe(`${own.replace('"15 ', '"6 ')}</svg>`)
@@ -171,6 +203,7 @@ test("Birds keeps a photo's own band and colour, and shows only for photos", asy
   const ui = await openBackgrounds($)
   expect(await ui.find({ key: 'bg:my-1' })).toBeDefined()
   expect(await ui.find({ key: 'bg-birds:0' })).toBeUndefined()
+  expect(await ui.find({ key: 'bg-weather:off' })).toBeUndefined()
   await ui.unmount()
 })
 
