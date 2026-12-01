@@ -129,7 +129,7 @@ async function followFolder($: EngineInterface, look: Look | null): Promise<void
   if (from === null) return
   const auto = await $.store.get('auto')
   const folders = typeof auto === 'object' && auto !== null ? (auto as { folders?: unknown }).folders : undefined
-  if (typeof folders === 'object' && folders !== null) await $.store.set('auto', { ...auto, folders: { ...folders, [from]: look } })
+  if (typeof folders === 'object' && folders !== null) await $.store.set('auto', { ...(auto as Record<string, unknown>), folders: { ...folders, [from]: look } })
 }
 
 /** Applies and stores a look; the app refusing it, or failing, changes nothing. */
