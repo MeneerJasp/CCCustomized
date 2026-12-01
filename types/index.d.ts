@@ -145,6 +145,8 @@ declare module 'claude-code' {
       glowOff: boolean | null
       /** The weather outside as the photo shader numbers it, shown on photos in place of their own; null: off. */
       outside: number | null
+      /** How high the sun is where the person lives, -1 (night) to 1 (day), while day and night is on; null while it is off. */
+      sun: number | null
       /** The folder (auto.ts folderKey) whose own look this session shows, if it has one. */
       lookFrom: string | null
       /** Whether shuffle already put on a background this session (a reload must not shuffle again). */

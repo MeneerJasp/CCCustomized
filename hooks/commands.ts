@@ -1,6 +1,6 @@
 import type { EngineInterface, On } from 'claude-code'
 
-import { folderLookName, keepForFolder, readAuto, setGlow, setShuffle, setTown, weatherWords } from './auto'
+import { folderLookName, keepForFolder, readAuto, setGlow, setShuffle, setSun, setTown, weatherWords } from './auto'
 import type { Shuffle } from './auto'
 import { flockOf, parseWeather, weatherSpec, WEATHERS, withBirds, withWeather } from './backdrop'
 import type { WeatherSpec } from './backdrop'
@@ -16,7 +16,7 @@ import type { ApplyResult } from './theme'
 // they run even mid-turn. Their answers are for the person alone.
 
 const COMMANDS = [
-  { name: 'bg', description: 'Put on a background by name, take it off, or shuffle', argumentHint: '[name | off | shuffle day|chat|off | glow on|off]' },
+  { name: 'bg', description: 'Put on a background by name, take it off, or shuffle', argumentHint: '[name | off | shuffle day|chat|off | glow on|off | sun <town>|on|off]' },
   { name: 'weather', description: 'Weather on your photo, or the real weather in your town', argumentHint: '[rain|snow|petals|fireflies|embers|mist [light|heavy] [working] | off | real <town>]' },
   { name: 'birds', description: 'Gulls flying over your photo', argumentHint: '[off | few | flock | lots | 0-16]' },
   { name: 'look', description: 'Put on a look or theme by name, or keep this look for this folder', argumentHint: '[name | here | here off]' },
@@ -53,6 +53,7 @@ async function bg($: EngineInterface, args: string): Promise<string> {
       `Your backgrounds: ${mine.map(m => m.name).join(', ') || 'none yet'}.`,
       '/bg <name> puts one on (yours, or any in /customize); /bg off takes it off.',
       `/bg shuffle day|chat|off (now ${auto.shuffle ?? 'off'}); /bg glow on|off, the glow while Claude waits for you (now ${auto.glow === false ? 'off' : 'on'}).`,
+      `/bg sun <town>, on or off: your photo follows the sun there, darker at night (now ${auto.sun ? `on, ${auto.sun.name}` : 'off'}).`,
     ].join('\n')
   }
   if (word === 'off' || word === 'none') return told(await applyBackdrop($, null, 'No background'), 'No background', "Background off: the app's own shows.")
@@ -61,6 +62,13 @@ async function bg($: EngineInterface, args: string): Promise<string> {
     return how === undefined ? 'How often? /bg shuffle day, /bg shuffle chat or /bg shuffle off.' : setShuffle($, how)
   }
   if (word === 'glow' && (rest === 'on' || rest === 'off')) return setGlow($, rest === 'on')
+  if (word === 'sun') {
+    if (rest === '') {
+      const sun = (await readAuto($)).sun
+      return sun ? `Your photo follows the sun in ${sun.name}. /bg sun off stops it.` : 'Which town? /bg sun Oslo, for example: your photo then follows the sun there. /bg sun on uses your real-weather town.'
+    }
+    return setSun($, rest === 'off' ? null : rest === 'on' ? undefined : more.join(' '))
+  }
   const options = [
     ...mine.map(m => ({ names: [m.name, m.id], name: m.name, backdrop: sceneOf(m) })),
     ...BACKGROUNDS.map(b => ({ names: [b.name, b.id], name: b.name, backdrop: b.backdrop })),

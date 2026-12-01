@@ -3,10 +3,11 @@ import type { On } from 'claude-code'
 
 import { weatherOfCode } from '../hooks/auto'
 import { flockOf, withWeather } from '../hooks/backdrop'
+import { sunElevation, sunLevel, withSun } from '../hooks/sun'
 import { openStudio, start, world } from './helpers'
 
 // What changes by itself or at once: the glow while Claude waits for the person, the slash commands, shuffle, a look
-// kept for a folder, the weather outside on a photo, and a photo's own drawing for phones.
+// kept for a folder, the weather outside on a photo, day and night, and a photo's own drawing for phones.
 
 const backdrop = (scene: string, surface: 'desktop' | 'mobile' = 'desktop') =>
   ({ plugin: 'cccustomized', surface, component: 'Backdrop', requestId: 'backdrop', props: { scene, plugin: 'cccustomized', glass: false } }) as const
@@ -283,5 +284,60 @@ test('the Backgrounds panel sets shuffle and the glow, and Outside offers /weath
   expect(stored.auto).toEqual({ shuffle: 'day', glow: false })
   await ui.press({ key: 'bg-weather:outside' })
   expect(filled).toEqual(['/weather real '])
+  // Day and night needs a town: with none for the weather either, it offers /bg sun.
+  await ui.press({ key: 'bg-sun:on' })
+  expect(filled).toEqual(['/weather real ', '/bg sun '])
+  await ui.unmount()
+})
+
+// Day and night: Oslo at 23:17 UTC on 21 June 2026 is just after its midsummer midnight, the sun 6.6° down.
+const OSLO_MIDNIGHT = Date.UTC(2026, 5, 21, 23, 17)
+
+test("the sun's height: high at midsummer noon in Oslo, just below the horizon at midnight, overhead on the equator in March", () => {
+  const near = (got: number, want: number) => expect(Math.abs(got - want)).toBeLessThan(1)
+  near(sunElevation(Date.UTC(2026, 5, 21, 11, 17), 59.91, 10.75), 53.5)
+  near(sunElevation(OSLO_MIDNIGHT, 59.91, 10.75), -6.6)
+  expect(sunElevation(Date.UTC(2026, 2, 20, 12, 7), 0, 0)).toBeGreaterThan(88)
+  expect([sunLevel(30), sunLevel(6), sunLevel(-30)]).toEqual([1, 0.5, -1])
+})
+
+test('the sun rides in the photo shader’s q and comes back out as the shader reads it, after the app rounds it', () => {
+  // As shaders/photo.ts level() and sun(); the app keeps about 1024 steps of q's range, 0 to 4.
+  const read = (q: number) => {
+    const kept = (Math.round((q / 4) * 1023) / 1023) * 4
+    const level = Math.floor(kept + 0.01)
+    return [level, Math.max(-1, Math.min(1, 1 - (kept - level) / 0.45))]
+  }
+  for (const q of [2, 3, 4]) {
+    expect(withSun(q, null)).toBe(q)
+    for (const sun of [1, 0.5, 0, -0.37, -1]) {
+      const [level, back] = read(withSun(q, sun))
+      expect({ q, sun, level }).toEqual({ q, sun, level: q })
+      expect(Math.abs((back ?? 0) - sun)).toBeLessThan(0.01)
+    }
+  }
+})
+
+test('/bg sun follows the sun in a town: the photo shader takes it in q, and /bg sun off gives the photo back', async ($, on) => {
+  const { stored } = world(on, { myScenes: [{ id: 'my-1', name: 'Harbour', svg: PHOTO }], look: { v: 1, backdrop: { scene: 'ccc-custom', name: 'Harbour', svg: PHOTO } } })
+  on('clock.now', () => ({ value: OSLO_MIDNIGHT }) as never)
+  const asked = weatherService(on, () => 0)
+  await start($)
+  expect(await run($, 'bg', 'sun on')).toContain('Which town?')
+  expect(await run($, 'bg', 'sun Oslo')).toBe("Your photo now follows the sun in Oslo, Norway: it's night there now. /bg sun off stops it.")
+  expect(stored.auto).toEqual({ sun: { name: 'Oslo, Norway', lat: 59.91, lon: 10.75 } })
+  const ui = await $.ui.mount(backdrop('ccc-custom'))
+  const q = async () => Number((await shaderOf(ui))?.values?.q)
+  expect(Math.abs((await q()) - withSun(3, sunLevel(-6.6)))).toBeLessThan(0.01)
+  expect(await run($, 'bg', 'sun')).toBe('Your photo follows the sun in Oslo, Norway. /bg sun off stops it.')
+  expect(await run($, 'bg', 'sun off')).toContain('Day and night is off')
+  expect(await q()).toBe(3)
+  expect(stored.auto).toEqual({})
+  // On again at the town the real weather uses: no second look-up.
+  await run($, 'weather', 'real Oslo')
+  const lookups = asked.filter(url => url.includes('geocoding')).length
+  expect(await run($, 'bg', 'sun on')).toContain('follows the sun in Oslo, Norway')
+  expect(asked.filter(url => url.includes('geocoding')).length).toBe(lookups)
+  expect((await q()) % 1).toBeGreaterThan(0.5)
   await ui.unmount()
 })

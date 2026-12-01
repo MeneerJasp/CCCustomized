@@ -8,9 +8,11 @@ import { readMyScenes, sceneOf } from './mine'
 import { loadLook } from './look'
 import { BACKGROUNDS } from './scene-library'
 import { changeLook } from './studio-state'
+import { followSun, sunElevation } from './sun'
+import type { Place } from './sun'
 
 // Looks that change by themselves: a background shuffled each day or each chat, a look kept for a folder, and the
-// weather outside drawn over a photo. Their settings share one store entry, `auto`, so a session's start reads the
+// weather outside drawn over a photo, and a photo following the sun (sun.ts). Their settings share one store entry, `auto`, so a session's start reads the
 // store once for all of them (each read of a big store costs the start time).
 
 const lookFromAtom = atom({ plugin: 'cccustomized', key: 'lookFrom' } as const, null as string | null)
@@ -34,6 +36,8 @@ export type Auto = {
   town?: Town
   /** False: no glow while Claude waits for the person. */
   glow?: false
+  /** Where the sun is that a photo follows (day and night); absent, it is off. */
+  sun?: Place
 }
 
 /** At most this many folders keep a look; the oldest gives way. */
@@ -70,10 +74,14 @@ export async function readAuto($: EngineInterface): Promise<Auto> {
     auto.town = { name: t.name, lat: t.lat as number, lon: t.lon as number, fx: t.fx as number }
   }
   if (raw.glow === false) auto.glow = false
+  const p = raw.sun
+  if (isObj(p) && typeof p.name === 'string' && [p.lat, p.lon].every(n => typeof n === 'number' && Number.isFinite(n))) {
+    auto.sun = { name: p.name, lat: p.lat as number, lon: p.lon as number }
+  }
   return auto
 }
 
-async function changeAuto($: EngineInterface, change: (auto: Auto) => Auto): Promise<Auto> {
+export async function changeAuto($: EngineInterface, change: (auto: Auto) => Auto): Promise<Auto> {
   const next = change(await readAuto($))
   await $.store.set('auto', next)
   return next
@@ -119,6 +127,7 @@ export async function startAuto($: EngineInterface): Promise<Look | null> {
   await update($, glowOffAtom, () => auto.glow === false)
   await update($, outsideAtom, () => auto.town?.fx ?? null)
   if (auto.town !== undefined) startTown($)
+  await followSun($, auto.sun)
   const stored = loadLook(await $.store.get('look'))
   const cwd = await $.session.cwd().catch(() => undefined)
   const key = cwd === undefined ? undefined : folderKey(cwd)
@@ -212,6 +221,17 @@ async function weatherAt($: EngineInterface, lat: number, lon: number): Promise<
   return typeof code === 'number' ? fxOf(weatherOfCode(code)) : undefined
 }
 
+/** A town looked up by name (Open-Meteo's place search, no account), or what to tell the person when it isn't found. */
+export async function findPlace($: EngineInterface, town: string): Promise<Place | string> {
+  const found = await $.http.fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(town)}&count=1&language=en&format=json`).catch(() => undefined)
+  if (found === undefined || !found.ok) return `Couldn't reach the weather service to look up ${town}. Try again in a minute.`
+  const body = json(found.text)
+  const place = isObj(body) && Array.isArray(body.results) && isObj(body.results[0]) ? body.results[0] : undefined
+  if (place === undefined || typeof place.latitude !== 'number' || typeof place.longitude !== 'number') return `Couldn't find a town called ${town}.`
+  const name = typeof place.country === 'string' ? `${String(place.name)}, ${place.country}` : String(place.name)
+  return { name, lat: place.latitude, lon: place.longitude }
+}
+
 /**
  * Shows the weather in a town on the person's photos (null: stops). Only the town's name goes to the weather service
  * (Open-Meteo, no account), then its coordinates. What to tell the person.
@@ -223,18 +243,14 @@ export async function setTown($: EngineInterface, town: string | null): Promise<
     stopTown()
     return 'Real weather is off: your photo shows its own weather again.'
   }
-  const found = await $.http.fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(town)}&count=1&language=en&format=json`).catch(() => undefined)
-  if (found === undefined || !found.ok) return `Couldn't reach the weather service to look up ${town}. Try again in a minute.`
-  const body = json(found.text)
-  const place = isObj(body) && Array.isArray(body.results) && isObj(body.results[0]) ? body.results[0] : undefined
-  if (place === undefined || typeof place.latitude !== 'number' || typeof place.longitude !== 'number') return `Couldn't find a town called ${town}.`
-  const fx = await weatherAt($, place.latitude, place.longitude)
-  if (fx === undefined) return `Found ${String(place.name)}, but couldn't read its weather. Try again in a minute.`
-  const name = typeof place.country === 'string' ? `${String(place.name)}, ${place.country}` : String(place.name)
-  await changeAuto($, auto => ({ ...auto, town: { name, lat: place.latitude as number, lon: place.longitude as number, fx } }))
+  const place = await findPlace($, town)
+  if (typeof place === 'string') return place
+  const fx = await weatherAt($, place.lat, place.lon)
+  if (fx === undefined) return `Found ${place.name}, but couldn't read its weather. Try again in a minute.`
+  await changeAuto($, auto => ({ ...auto, town: { ...place, fx } }))
   await update($, outsideAtom, () => fx)
   startTown($)
-  return `Your photos now show the weather in ${name}: ${weatherWords(fx)} right now. It's checked every 20 minutes; /weather real off stops it.`
+  return `Your photos now show the weather in ${place.name}: ${weatherWords(fx)} right now. It's checked every 20 minutes; /weather real off stops it.`
 }
 
 /** Checks the weather outside again, and shows it when it changed. */
@@ -278,4 +294,25 @@ export async function setGlow($: EngineInterface, on: boolean): Promise<string> 
 export async function isGlowOn($: EngineInterface): Promise<boolean> {
   const off = await read($, glowOffAtom)
   return off === null ? (await readAuto($)).glow !== false : !off
+}
+
+/**
+ * Turns day and night on at a town (looked up once), on at the town the real weather uses (undefined), or off (null).
+ * What to tell the person.
+ */
+export async function setSun($: EngineInterface, town: string | null | undefined): Promise<string> {
+  if (town === null) {
+    await changeAuto($, ({ sun: _sun, ...rest }) => rest)
+    await followSun($, undefined)
+    return 'Day and night is off: your photo looks the same all day.'
+  }
+  const weather = town === undefined ? (await readAuto($)).town : undefined
+  if (town === undefined && weather === undefined) return 'Which town? /bg sun Oslo, for example: your photo then follows the sun there.'
+  const place = weather !== undefined ? { name: weather.name, lat: weather.lat, lon: weather.lon } : await findPlace($, town ?? '')
+  if (typeof place === 'string') return place
+  await changeAuto($, auto => ({ ...auto, sun: place }))
+  await followSun($, place)
+  const up = sunElevation(await $.clock.now(), place.lat, place.lon)
+  const now = up > 6 ? 'the sun is up there now' : up > -6 ? 'the sun is low there now' : "it's night there now"
+  return `Your photo now follows the sun in ${place.name}: ${now}. /bg sun off stops it.`
 }

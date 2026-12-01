@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { BgGroup, Look, LookBackdrop, MyScene } from '../types'
-import { readAuto, setGlow, setShuffle, setTown, weatherWords } from './auto'
+import { readAuto, setGlow, setShuffle, setSun, setTown, weatherWords } from './auto'
 import type { Shuffle } from './auto'
 import type { Weather } from './backdrop'
 import { flockOf, weatherSpec, withBirds, withWeather } from './backdrop'
@@ -323,6 +323,31 @@ export async function backgroundsView(
               ? `The weather in ${town.name}, ${weatherWords(town.fx)} now. It's checked every 20 minutes.`
               : (WEATHER_CHIPS.find(([, kind]) => kind === weather?.kind)?.[2] ?? '') +
                 (weather?.working ? " It comes when Claude starts working and clears when it's done." : weather ? ' It parts around your mouse.' : '')}
+          </Text>
+        </Box>
+      )}
+      {photoOn && (
+        <Box key="bg-sun" flexDirection="column">
+          <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
+            <Text dimColor>Day and night</Text>
+            <Button
+              key="bg-sun:on"
+              label="Follow the sun"
+              {...chip(auto.sun !== undefined)}
+              onPress={() =>
+                auto.sun !== undefined
+                  ? undefined
+                  : town !== undefined
+                    ? setSun($, undefined).then(text => note($, text))
+                    : offerPrompt($, '/bg sun ', 'Type /bg sun and your town, for your photo to follow the sun there.')
+              }
+            />
+            <Button key="bg-sun:off" label="Off" {...chip(auto.sun === undefined)} onPress={() => setSun($, null).then(text => note($, text))} />
+          </Box>
+          <Text dimColor>
+            {auto.sun !== undefined
+              ? `Your photo follows the sun in ${auto.sun.name}: warmer at sunset, darker at night with a few stars, light again at dawn.`
+              : 'Your photo can follow the sun where you live: warmer at sunset, darker at night with a few stars, light again at dawn.'}
           </Text>
         </Box>
       )}

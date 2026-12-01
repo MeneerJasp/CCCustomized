@@ -48,7 +48,8 @@ const SKY = NONE + 1
 // The flock (backdrop.tsx reads it off the drawing): how many birds; the middle of the band they fly in and its half
 // height, as fractions of the photo's height from the top; the largest wingspan, as a fraction of its width; their
 // colour in 10 bits, red 3, green 4, blue 3 (the app rounds a value to about 1024 steps of its range, so 0xRRGGBB came
-// out as 0xRR0000). None for any other photo. Then its weather, fx (see sort). Eight values, the most a shader has.
+// out as 0xRR0000). None for any other photo. Then its weather, fx (see sort). Eight values, the most a shader has, so
+// day and night rides in q's fraction (see sun).
 const v = values({ q: [0, 4], busy: [0, 2], birds: [0, MAX_BIRDS], flockY: [0, 1], flockH: [0, 0.5], flockW: [0, 0.2], ink: [0, 1023], fx: [0, 63] })
 
 // busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
@@ -1404,6 +1405,45 @@ function weather(uv: vec2, base: vec3, a: vec4): vec3 {
   return vec3(clamp(vec3(mix(lit, vec3(0.78, 0.8, 0.84), fog)), vec3(0), vec3(1)))
 }
 
+/** The quality as the whole number it is (2 to 4 here): the sun rides in q's fraction. */
+const level = (): number => floor(v.q + 0.01)
+
+/**
+ * How high the sun is where the person lives, 1 by day (12° or more up) to -1 by night (12° or more down): backdrop.tsx
+ * adds 0.45 x (1 - sun) to q while day and night is on (sun.ts withSun), and nothing while it is off.
+ */
+const sun = (): number => clamp(1 - (v.q - level()) / 0.45, -1, 1)
+
+/**
+ * The photo at the time of day: warmer while the sun is low (the sky most), then cooler, darker and paler into the night,
+ * its bright parts (lit windows, a moon) keeping more of their light, with a few stars twinkling where the sky is dark
+ * and blue; the same back at dawn. By day nothing is worked out, so the photo stays exactly as it is. u is the place in
+ * the window, y up; at in pixels.
+ */
+const daylight = (c: vec3, u: vec2, at: vec2): vec3 => {
+  const s = sun()
+  let out = c
+  if (s < 0.99) {
+    const night = 1 - smoothstep(-0.9, 0.1, s)
+    const gold = smoothstep(-0.4, 0.05, s) * (1 - smoothstep(0.2, 0.9, s))
+    const lum = dot(c, vec3(0.2126, 0.7152, 0.0722))
+    const warm = vec3(mix(c, c * vec3(1.14, 0.93, 0.74) + vec3(0.035, 0.01, 0), gold * (0.6 + 0.4 * u.y)))
+    const dim = vec3(vec3(mix(vec3(lum), warm, 0.55)) * vec3(0.72, 0.84, 1.12) * (0.36 + 0.22 * lum))
+    out = vec3(mix(warm, dim, night))
+    if (night > 0.05 && u.y > 0.45) {
+      // One star at most in each 26-pixel cell, in one cell of ten, where the night sky is dark and blue.
+      const cell = vec2(floor(at / 26))
+      const h = hash(cell.x * 0.37 + cell.y * 1.91)
+      const spot = vec2(vec2(cell + vec2(0.2 + 0.6 * fract(h * 13.1), 0.2 + 0.6 * fract(h * 29.7))) * 26)
+      const twinkle = 0.55 + 0.45 * sin(time * (1.3 + 2.1 * h) + 40 * h)
+      const sky = smoothstep(0.45, 0.7, u.y) * step(out.r, out.b + 0.02) * (1 - smoothstep(0.18, 0.38, dot(out, vec3(0.2126, 0.7152, 0.0722))))
+      const star = step(0.9, h) * smoothstep(1.6, 0.3, length(at - spot)) * twinkle * sky * night
+      out = vec3(out + vec3(0.85, 0.9, 1) * star)
+    }
+  }
+  return out
+}
+
 export default shader({
   fps: 30,
   passes: [
@@ -1450,10 +1490,10 @@ export default shader({
       const uv = vec2(vec2(u - 0.5) / ZOOM + 0.5 + push / size)
       // A soft light where the pointer is (High up).
       const d = vec2(at - vec2(a.xy))
-      const lit = exp(-dot(d, d) / (2 * 170 * 170)) * a.z * 0.08 * step(2.5, v.q)
+      const lit = exp(-dot(d, d) / (2 * 170 * 170)) * a.z * 0.08 * step(2.5, level())
       const lens = vec3(sharpAt(uv) * (1 + lit))
       const birds = vec3(FLOCK > 0.5 && v.birds > 0.5 ? flock(uv, lens) : lens)
-      return vec4(needs(vec3(WEATHER > 0.5 && v.fx > 0.5 ? weather(uv, birds, a) : birds), p.uv), 1)
+      return vec4(needs(daylight(vec3(WEATHER > 0.5 && v.fx > 0.5 ? weather(uv, birds, a) : birds), u, at), p.uv), 1)
     }),
   ],
 })

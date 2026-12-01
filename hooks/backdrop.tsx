@@ -3,6 +3,7 @@ import type { On } from 'claude-code'
 
 import type { Look } from '../types'
 import { isBraillePhoto, isPhoto, plainPhoto, SCENE_ALT, SCENES } from './scenes'
+import { withSun } from './sun'
 
 // The engine reads atoms from a const in the file that uses them, so each file declares its own (same ref and shape).
 const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as Look | null, { shape: 'look-1' })
@@ -11,6 +12,8 @@ const busyAtom = atom({ plugin: 'cccustomized', key: 'busy' } as const, 0)
 const waitAtom = atom({ plugin: 'cccustomized', key: 'waiting' } as const, false)
 // The weather outside (auto.ts setTown) as fx, shown on photos in place of their own; null while that is off.
 const outsideAtom = atom({ plugin: 'cccustomized', key: 'outside' } as const, null as number | null)
+// How high the sun is where the person lives (sun.ts), -1 night to 1 day; null while day and night is off.
+const sunAtom = atom({ plugin: 'cccustomized', key: 'sun' } as const, null as number | null)
 
 /** A Live background's quality when none is chosen: High. */
 export const DEFAULT_QUALITY = 3
@@ -147,11 +150,13 @@ export function registerBackdrop(on: On): void {
       const flock = photo ? flockOf(svg) : { birds: 0 }
       const outside = photo ? await read($, outsideAtom) : null
       const fx = photo ? (outside ?? weatherOf(svg)) : 0
+      // Day and night: the sun rides in q's fraction (sun.ts withSun), as the photo shaders take no ninth value.
+      const lit = { ...values, q: withSun(q, photo ? await read($, sunAtom) : null) }
       const weathered = fx > 0 || outside !== null
-      if (weathered && flock.birds > 0) return <Shader module="./shaders/photo-sky.ts" values={{ ...values, ...flock, fx }}>{picture}</Shader>
-      if (weathered) return <Shader module="./shaders/photo-weather.ts" values={{ ...values, fx }}>{picture}</Shader>
-      if (flock.birds > 0) return <Shader module="./shaders/photo-flock.ts" values={{ ...values, ...flock }}>{picture}</Shader>
-      if (photo) return <Shader module="./shaders/photo.ts" values={values}>{picture}</Shader>
+      if (weathered && flock.birds > 0) return <Shader module="./shaders/photo-sky.ts" values={{ ...lit, ...flock, fx }}>{picture}</Shader>
+      if (weathered) return <Shader module="./shaders/photo-weather.ts" values={{ ...lit, fx }}>{picture}</Shader>
+      if (flock.birds > 0) return <Shader module="./shaders/photo-flock.ts" values={{ ...lit, ...flock }}>{picture}</Shader>
+      if (photo) return <Shader module="./shaders/photo.ts" values={lit}>{picture}</Shader>
       if (scene === 'ccc-custom') return <Shader module="./shaders/custom.ts" values={values}>{picture}</Shader>
     }
     return picture
