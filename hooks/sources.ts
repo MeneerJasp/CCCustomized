@@ -1,8 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, SessionMessage, Timer } from 'claude-code'
 
-import type { SourceValues } from '../types'
+import type { SourceValues, Trends } from '../types'
 import { pushHistory } from './context-card'
+import { pushReading } from './spark'
 import { refreshStatus } from './status'
 
 // The built-in block sources. Nothing here polls: values refresh at session start and at the end of
@@ -12,6 +13,8 @@ const valuesAtom = atom({ plugin: 'cccustomized', key: 'values' } as const, { to
 const seenUpToAtom = atom({ plugin: 'cccustomized', key: 'seenUpTo' } as const, null as string | null)
 // The context percent after each refresh, for the context card's trend and estimate.
 const historyAtom = atom({ plugin: 'cccustomized', key: 'contextHistory' } as const, [] as number[])
+// The session cost and tool count after each refresh, for the cost and tool cards' per-turn bars.
+const trendsAtom = atom({ plugin: 'cccustomized', key: 'trends' } as const, { cost: [], tools: [] } as Trends)
 const busyAtom = atom({ plugin: 'cccustomized', key: 'busy' } as const, 0)
 // While Claude waits for the person (a question, or a permission prompt), Live backgrounds glow along the bottom.
 const waitAtom = atom({ plugin: 'cccustomized', key: 'waiting' } as const, false)
@@ -88,6 +91,7 @@ export async function refreshSources($: EngineInterface): Promise<void> {
   await update($, valuesAtom, () => fresh)
   const percent = fresh.context?.percent
   if (percent !== undefined) await update($, historyAtom, history => pushHistory(history, percent))
+  await update($, trendsAtom, t => ({ cost: fresh.cost === undefined ? t.cost : pushReading(t.cost, fresh.cost), tools: pushReading(t.tools, fresh.tools) }))
   await refreshStatus($)
 }
 

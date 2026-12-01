@@ -1,11 +1,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import type { Block, BlockData, Layout, Place, SourceValues } from '../types'
-import { contextAlt, contextCardSvg, STYLES } from './context-card'
+import type { Block, BlockData, Layout, Look, Place, SourceValues, Trends } from '../types'
+import { contextAlt, contextCardSvg, contextStatus, STYLES } from './context-card'
 import { editView, setEditing } from './edit'
 import { blockSummary, dataFor } from './format'
 import { clampFree, DASHBOARD, DEFAULT_LAYOUT, defaultFree, FLOAT, stackFree } from './layout'
+import { accentOf, barsSvg, BARS_H, BARS_W, CLOCK, clockSvg, steps } from './spark'
 import { stripView } from './strip'
 
 const blocksAtom = atom({ plugin: 'cccustomized', key: 'blocks' } as const, [] as Block[], { shape: 'blocks-1' })
@@ -16,6 +17,8 @@ const editingAtom = atom({ plugin: 'cccustomized', key: 'editing' } as const, fa
 const selectedAtom = atom({ plugin: 'cccustomized', key: 'selected' } as const, null as string | null)
 const stylesAtom = atom({ plugin: 'cccustomized', key: 'blockStyles' } as const, {} as Record<string, number>)
 const historyAtom = atom({ plugin: 'cccustomized', key: 'contextHistory' } as const, [] as number[])
+const trendsAtom = atom({ plugin: 'cccustomized', key: 'trends' } as const, { cost: [], tools: [] } as Trends)
+const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as Look | null, { shape: 'look-1' })
 
 // The surface's element table, as $.ui.resolve hands it out.
 type El = Record<string, (props: Record<string, unknown>, ...children: unknown[]) => unknown>
@@ -26,12 +29,17 @@ type View = {
   projectData: Record<string, BlockData>
   styles: Record<string, number>
   history: number[]
+  trends: Trends
+  /** The look's accent, for the pictures. */
+  accent: string
+  /** The surface drawing: each remembers what its own pictures last showed. */
+  surface: string
 }
 /** Moves a block to its next style: the hook hands this down, so the press can reach the session's state. */
 type Cycle = (id: string) => unknown
 
 /** The blocks in one place, in the layout's order. */
-export const placed = (view: View, place: Place): Block[] => {
+export const placed = (view: Pick<View, 'blocks' | 'layout'>, place: Place): Block[] => {
   const order = [...view.layout.order, ...view.blocks.map(b => b.id).filter(id => !view.layout.order.includes(id))]
   return order
     .map(id => view.blocks.find(b => b.id === id))
@@ -46,69 +54,225 @@ async function cycleStyle($: EngineInterface, id: string): Promise<void> {
   await $.store.set('blockStyles', await read($, stylesAtom))
 }
 
-/**
- * The context block where the surface draws pictures: a card in one of three styles (ring; bar and trend; ring,
- * trend and estimate), with a small button that shuffles through them.
- */
-function ContextCard({ el, block, view, width, onCycle }: { el: El; block: Block; view: View; width: string; onCycle?: Cycle }) {
-  const { Box, Text, Button, Svg } = el as Record<string, any>
-  const style = view.styles[block.id] ?? 0
-  const now = view.values.context ?? { window: 200_000 }
-  return (
-    <Box key={`block-${block.id}`} flexDirection="column" borderStyle="round" paddingX={1} width={width}>
-      <Box flexDirection="row" justifyContent="space-between">
-        <Text dimColor wrap="truncate-end">
-          {block.title}
+// What each picture last showed, by surface and block, so a change sweeps on from the old value; a block's first
+// picture sweeps in from zero. Module memory: a reload starts over, which only replays that entrance.
+const lastShown = new Map<string, { to: number; from: number }>()
+function sweptFrom(key: string, to: number): number {
+  const was = lastShown.get(key)
+  if (was === undefined || was.to !== to) lastShown.set(key, { to, from: was?.to ?? 0 })
+  return lastShown.get(key)!.from
+}
+
+/** The theme colour for how full something is: the context window, or a usage limit. */
+const fullness = (percent: number) => (percent >= 80 ? 'error' : percent >= 50 ? 'warning' : 'success')
+const TONE_KEYS = { green: 'success', amber: 'warning', red: 'error', grey: 'subtle' } as const
+
+const LIMIT_LABELS: Record<string, string> = { five_hour: '5-hour', seven_day: 'Weekly', spend_limit: 'Spend' }
+
+/** When a usage limit starts over, in words: "resets in 2h 10m". */
+export function resetsIn(at: string | undefined, now: number): string | undefined {
+  const when = at === undefined ? Number.NaN : Date.parse(at)
+  if (!Number.isFinite(when) || now <= 0) return undefined
+  const minutes = Math.max(0, Math.round((when - now) / 60_000))
+  if (minutes < 60) return `resets in ${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  return hours < 48 ? `resets in ${hours}h ${minutes % 60}m` : `resets in ${Math.round(hours / 24)}d`
+}
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const dayWords = (ms: number) => {
+  const d = new Date(ms)
+  return `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`
+}
+
+type Big = { value: string; label?: string; note?: string; noteColor?: string; mono?: boolean; picture?: unknown }
+
+/** A number or word drawn large, its label and a note under it, and a picture beside it (under it when narrow). */
+function Stat({ el, stat, narrow }: { el: El; stat: Big; narrow: boolean }) {
+  const { Box, Text } = el as Record<string, any>
+  const words = (
+    <Box flexDirection="column" flexShrink={1}>
+      <Text size={stat.value.length <= 9 ? 'title' : 'heading'} weight="semibold" tabular mono={stat.mono === true} wrap="truncate-end">
+        {stat.value}
+      </Text>
+      {stat.label ? (
+        <Text size="footnote" dimColor wrap="truncate-end">
+          {stat.label}
         </Text>
-        {onCycle && <Button key={`style:${block.id}`} label={`Style ${style + 1}/${STYLES}`} plain dimColor onPress={() => onCycle(block.id)} />}
-      </Box>
-      <Svg source={contextCardSvg(style, now, view.history)} alt={contextAlt(now, view.history)} />
+      ) : null}
+      {stat.note ? (
+        <Text size="footnote" color={stat.noteColor ?? 'subtle'} wrap="truncate-end">
+          {stat.note}
+        </Text>
+      ) : null}
+    </Box>
+  )
+  if (!stat.picture) return words
+  return (
+    <Box flexDirection={narrow ? 'column' : 'row'} justifyContent="space-between" alignItems={narrow ? 'flex-start' : 'flex-end'} gap={1}>
+      {words}
+      {stat.picture}
     </Box>
   )
 }
 
-/** One block, full size. The same tree on every surface: Box, Text, Progress and Markdown; the context card where pictures draw. */
-export function BlockView({ el, block, view, width, onCycle, pictures }: { el: El; block: Block; view: View; width: string; onCycle?: Cycle; pictures?: boolean }) {
-  const { Box, Text, Progress, Markdown } = el as Record<string, any>
-  if (block.source === 'context' && pictures) {
-    return <ContextCard el={el} block={block} view={view} width={width} onCycle={onCycle} />
-  }
+/** Per-turn bars of a running total, with the words for a reader that cannot see them. */
+function Bars({ el, readings, accent, unit }: { el: El; readings: number[]; accent: string; unit: (n: number) => string }) {
+  const { Svg } = el as Record<string, any>
+  const each = steps(readings)
+  if (each.length === 0) return null
+  const alt = `Last ${each.length} ${each.length === 1 ? 'turn' : 'turns'}: ${each.map(unit).join(', ')}.`
+  return <Svg source={barsSvg(each, accent)} alt={alt} width={BARS_W} height={BARS_H} />
+}
+
+const money = (n: number) => `$${n.toFixed(2)}`
+
+/** A block's inside, by its source and layout, and what sits beside its title. */
+function inside(el: El, block: Block, view: View, pictures: boolean, narrow: boolean, onCycle?: Cycle): { body: unknown; side?: unknown } {
+  const { Box, Text, Progress, Markdown, Svg, Button } = el as Record<string, any>
+  const v = view.values
   const data = dataFor(block, view.projectData)
-  const s = blockSummary(block, view.values, data)
-  const body = (() => {
-    if (s.isEmpty && block.perProject) return <Text dimColor>Nothing for this project yet</Text>
-    if (block.layout === 'list' && data?.items) return data.items.map(item => <Text wrap="truncate-end">• {item}</Text>)
-    if (block.layout === 'progress') {
-      return <Progress label={s.label || block.title} value={Math.max(0, Math.min(1, s.progress ?? 0))} valueText={s.value} />
+  const s = blockSummary(block, v, data)
+  const stat = (big: Big) => ({ body: <Stat el={el} stat={big} narrow={narrow} /> })
+  switch (block.source) {
+    case 'context': {
+      const now = v.context ?? { window: 200_000 }
+      if (!pictures) {
+        const status = contextStatus(now.percent)
+        return stat({ value: s.value, label: s.label, note: status.word, noteColor: TONE_KEYS[status.tone] })
+      }
+      const style = view.styles[block.id] ?? 0
+      const from = sweptFrom(`${view.surface}:${block.id}`, now.percent ?? 0)
+      return {
+        body: <Svg source={contextCardSvg(style, now, view.history, from)} alt={contextAlt(now, view.history)} />,
+        side: onCycle && <Button key={`style:${block.id}`} label={`Style ${style + 1}/${STYLES}`} plain dimColor onPress={() => onCycle(block.id)} />,
+      }
     }
-    // No onLinkPress: links stay the surface's, which draws anything but https/http/file as plain text.
-    if (block.layout === 'text' && data?.text) return <Markdown text={data.text} />
-    return [<Text bold>{s.value}</Text>, s.label ? <Text dimColor>{s.label}</Text> : null]
-  })()
+    case 'limits': {
+      if (!v.limits?.length) return stat({ value: '—', label: 'usage limits' })
+      return {
+        body: (
+          <Box flexDirection="column" gap={pictures ? 'xs' : 0}>
+            {v.limits.map(l => {
+              const reset = resetsIn(l.resetsAt, v.clock)
+              return (
+                <Progress
+                  label={LIMIT_LABELS[l.kind] ?? l.kind}
+                  value={Math.max(0, Math.min(1, l.percentUsed / 100))}
+                  valueText={`${Math.round(l.percentUsed)}%${reset ? ` · ${reset}` : ''}`}
+                  color={fullness(l.percentUsed)}
+                />
+              )
+            })}
+          </Box>
+        ),
+      }
+    }
+    case 'cost': {
+      const last = steps(view.trends.cost).at(-1)
+      return stat({
+        value: s.value,
+        label: 'this session',
+        ...(last !== undefined && last >= 0.005 ? { note: `+${money(last)} last turn` } : {}),
+        picture: pictures && <Bars el={el} readings={view.trends.cost} accent={view.accent} unit={money} />,
+      })
+    }
+    case 'tools': {
+      const last = steps(view.trends.tools).at(-1)
+      return stat({
+        value: s.value,
+        label: s.label,
+        ...(last ? { note: `+${last} last turn` } : {}),
+        picture: pictures && <Bars el={el} readings={view.trends.tools} accent={view.accent} unit={String} />,
+      })
+    }
+    case 'branch':
+      return stat({ value: s.value, label: s.label, mono: v.branch !== null && v.branch !== undefined })
+    case 'clock':
+      return stat({
+        value: s.value,
+        label: v.clock > 0 ? dayWords(v.clock) : s.label,
+        picture: pictures && v.clock > 0 && <Svg source={clockSvg(v.clock, view.accent)} alt={`A clock at ${s.value}.`} width={CLOCK} height={CLOCK} />,
+      })
+    case 'manual':
+      break
+    default:
+      return stat({ value: s.value, label: s.label })
+  }
+  if (s.isEmpty && block.perProject) return { body: <Text dimColor>Nothing for this project yet</Text> }
+  if (block.layout === 'list' && data?.items) {
+    return {
+      body:
+        data.items.length === 0 ? (
+          <Text dimColor>Nothing here yet</Text>
+        ) : (
+          data.items.map(item => (
+            <Text wrap="truncate-end">
+              <Text color="claude">•</Text> {item}
+            </Text>
+          ))
+        ),
+      side: data.items.length > 0 && (
+        <Text size="caption" dimColor tabular>
+          {String(data.items.length)}
+        </Text>
+      ),
+    }
+  }
+  if (block.layout === 'progress') {
+    return { body: <Progress label={s.label || block.title} value={Math.max(0, Math.min(1, s.progress ?? 0))} valueText={s.value} /> }
+  }
+  // No onLinkPress: links stay the surface's, which draws anything but https/http/file as plain text.
+  if (block.layout === 'text' && data?.text) return { body: <Markdown text={data.text} /> }
+  return stat({ value: s.value, label: s.label })
+}
+
+/**
+ * One block as a card: its title small above, its inside under it. The same tree on every surface; where the
+ * surface draws pictures the numbers get theirs, and the border lights in the theme's accent under the pointer.
+ */
+export function BlockView({ el, block, view, width, onCycle, pictures, narrow }: { el: El; block: Block; view: View; width: string; onCycle?: Cycle; pictures?: boolean; narrow?: boolean }) {
+  const { Box, Text } = el as Record<string, any>
+  const { body, side } = inside(el, block, view, pictures === true, narrow === true, onCycle)
   return (
-    <Box key={`block-${block.id}`} flexDirection="column" borderStyle="round" paddingX={1} width={width}>
-      <Text dimColor wrap="truncate-end">
-        {block.title}
-      </Text>
+    <Box key={`block-${block.id}`} flexDirection="column" borderStyle="round" borderDimColor paddingX={1} width={width} hover={{ borderColor: 'claude', borderDimColor: false }}>
+      <Box flexDirection="row" justifyContent="space-between" gap={1}>
+        <Text size="caption" weight="medium" dimColor wrap="truncate-end">
+          {block.title}
+        </Text>
+        {side || null}
+      </Box>
       {body}
     </Box>
   )
 }
 
-/** One block on one line: the band, the glance and the list arrangement. */
+/** The colour a block's value takes on one line: how full, for the context window and the usage limits. */
+function lineColor(block: Block, v: SourceValues): string | undefined {
+  if (block.source === 'context' && v.context?.percent !== undefined) return fullness(v.context.percent)
+  if (block.source === 'limits' && v.limits?.length) return fullness(Math.max(...v.limits.map(l => l.percentUsed)))
+  return undefined
+}
+
+/** One block on one line: the band and the glance. */
 export function BlockLine({ el, block, view }: { el: El; block: Block; view: View }) {
   const { Text } = el as Record<string, any>
   const s = blockSummary(block, view.values, dataFor(block, view.projectData))
+  const color = lineColor(block, view.values)
   return (
     <Text wrap="truncate-end">
-      {block.title} <Text bold>{s.value}</Text>
+      <Text dimColor>{block.title}</Text>{' '}
+      <Text bold tabular {...(color ? { color } : {})}>
+        {s.value}
+      </Text>
     </Text>
   )
 }
 
 /** The blocks of a place, arranged as the layout says and fitted to the columns there are. */
 export function Arranged({ el, blocks, view, columns, onCycle, pictures }: { el: El; blocks: Block[]; view: View; columns: number; onCycle?: Cycle; pictures?: boolean }) {
-  const { Box } = el as Record<string, any>
+  const { Box, Text } = el as Record<string, any>
   const arrangement = view.layout.arrangement
   if (arrangement === 'free') {
     // Free: each block at its own cell offset, kept inside the pane's width so none lands off-screen.
@@ -118,28 +282,54 @@ export function Arranged({ el, blocks, view, columns, onCycle, pictures }: { el:
       <Box position="relative" height={height}>
         {blocks.map((block, i) => (
           <Box key={`free-${block.id}`} position="absolute" top={spots[i]?.y ?? 0} left={spots[i]?.x ?? 0} width={spots[i]?.w ?? columns}>
-            <BlockView el={el} block={block} view={view} width="100%" onCycle={onCycle} pictures={pictures} />
+            <BlockView el={el} block={block} view={view} width="100%" onCycle={onCycle} pictures={pictures} narrow={(spots[i]?.w ?? columns) < 34} />
           </Box>
         ))}
       </Box>
     )
   }
   if (arrangement === 'list') {
-    return <Box flexDirection="column">{blocks.map(block => <BlockLine el={el} block={block} view={view} />)}</Box>
+    // A row a block: its title on the left, its value on the right.
+    return (
+      <Box flexDirection="column" gap={pictures ? 'xs' : 0}>
+        {blocks.map(block => {
+          const color = lineColor(block, view.values)
+          return (
+            <Box key={`row-${block.id}`} flexDirection="row" justifyContent="space-between" gap={1}>
+              <Text dimColor wrap="truncate-end">
+                {block.title}
+              </Text>
+              <Text weight="semibold" tabular {...(color ? { color } : {})}>
+                {blockSummary(block, view.values, dataFor(block, view.projectData)).value}
+              </Text>
+            </Box>
+          )
+        })}
+      </Box>
+    )
   }
   // Never narrower than about 22 columns a block: a narrow pane stacks them.
   const fit = Math.max(1, Math.min(COLUMNS[arrangement], Math.floor(columns / 22)))
   const share = `${Math.floor(100 / fit)}%`
+  // Where pictures draw, a gutter between the cards of a row and between rows; the terminal keeps every cell.
+  let column = 0
   return (
-    <Box flexDirection="row" flexWrap="wrap">
-      {blocks.map(block => (
-        <BlockView el={el} block={block} view={view} width={view.layout.size[block.id] === 'Wide' || fit === 1 ? '100%' : share} onCycle={onCycle} pictures={pictures} />
-      ))}
+    <Box flexDirection="row" flexWrap="wrap" rowGap={pictures ? 'sm' : 0}>
+      {blocks.map(block => {
+        const full = view.layout.size[block.id] === 'Wide' || fit === 1
+        const lastInRow = full || column === fit - 1
+        column = full ? 0 : (column + 1) % fit
+        return (
+          <Box key={`slot-${block.id}`} width={full ? '100%' : share} paddingRight={pictures && !lastInRow ? 'sm' : 0}>
+            <BlockView el={el} block={block} view={view} width="100%" onCycle={onCycle} pictures={pictures} narrow={(full ? columns : columns / fit) < 34} />
+          </Box>
+        )
+      })}
     </Box>
   )
 }
 
-async function readView($: EngineInterface): Promise<View> {
+async function readView($: EngineInterface, surface: string): Promise<View> {
   return {
     blocks: await read($, blocksAtom),
     layout: await read($, layoutAtom),
@@ -147,23 +337,38 @@ async function readView($: EngineInterface): Promise<View> {
     projectData: await read($, projectDataAtom),
     styles: await read($, stylesAtom),
     history: await read($, historyAtom),
+    trends: await read($, trendsAtom),
+    accent: accentOf(await read($, lookAtom)),
+    surface,
   }
 }
 
-const EMPTY_HINT = 'No blocks yet. Ask Claude to add one, for example "add a block with my context usage".'
+/** The dashboard with no blocks: what it is for, and what to ask. */
+function Empty({ el }: { el: El }) {
+  const { Box, Text } = el as Record<string, any>
+  return (
+    <Box key="empty" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
+      <Text weight="semibold">Your dashboard is empty</Text>
+      <Text dimColor>Ask Claude to add a block, for example:</Text>
+      <Text color="claude">“add a block with my context usage”</Text>
+      <Text color="claude">“show my usage limits”</Text>
+      <Text color="claude">“keep a todo list for this project”</Text>
+    </Box>
+  )
+}
 
 /** Session start step: the /blocks command (Claude Code ships a /dashboard of its own), and the panes left open. */
 export async function startDraw($: EngineInterface): Promise<void> {
   await $.command.register({ name: 'blocks', description: 'Show or hide the CCCustomized blocks dashboard' })
   if ((await $.store.get('dashboardOpen')) === true) await $.ui.open({ id: DASHBOARD, title: 'Dashboard' })
-  if (placed(await readView($), 'float').length > 0) await $.ui.open({ id: FLOAT, title: 'Blocks', placement: 'widget' })
+  if (placed({ blocks: await read($, blocksAtom), layout: await read($, layoutAtom) }, 'float').length > 0) await $.ui.open({ id: FLOAT, title: 'Blocks', placement: 'widget' })
 }
 
 export function registerDraw(on: On): void {
   on('ui.render', { component: 'Pane', requestId: DASHBOARD }, async ($, e) => {
     const el = $.ui.resolve(e) as unknown as El
     const { Box, Text, Button } = el as Record<string, any>
-    const view = await readView($)
+    const view = await readView($, e.surface)
     const blocks = placed(view, 'dashboard')
     if (e.props.placement === 'widget') {
       return <Box flexDirection="column">{blocks.slice(0, 3).map(block => <BlockLine el={el} block={block} view={view} />)}</Box>
@@ -172,10 +377,14 @@ export function registerDraw(on: On): void {
       return editView($, el, view.blocks, view.layout, await read($, selectedAtom), e.surface, e.props.bodyColumns)
     }
     return (
-      <Box flexDirection="column">
-        {view.blocks.length > 0 && <Button key="edit" label="Edit layout" plain onPress={() => setEditing($, true)} />}
+      <Box flexDirection="column" gap={e.surface === 'terminal' ? 0 : 'xs'}>
+        {view.blocks.length > 0 && (
+          <Box flexDirection="row" justifyContent="flex-end">
+            <Button key="edit" label="Edit layout" plain dimColor onPress={() => setEditing($, true)} />
+          </Box>
+        )}
         {blocks.length === 0 ? (
-          <Text dimColor>{view.blocks.length === 0 ? EMPTY_HINT : 'Every block is placed somewhere else. Edit layout brings one here.'}</Text>
+          view.blocks.length === 0 ? <Empty el={el} /> : <Text dimColor>Every block is placed somewhere else. Edit layout brings one here.</Text>
         ) : (
           <Arranged el={el} blocks={blocks} view={view} columns={e.props.bodyColumns} onCycle={(id: string) => cycleStyle($, id)} pictures={e.surface !== 'terminal'} />
         )}
@@ -186,7 +395,7 @@ export function registerDraw(on: On): void {
   on('ui.render', { component: 'Pane', requestId: FLOAT }, async ($, e) => {
     const el = $.ui.resolve(e) as unknown as El
     const { Box, Text } = el as Record<string, any>
-    const view = await readView($)
+    const view = await readView($, e.surface)
     const blocks = placed(view, 'float')
     if (e.props.placement === 'widget') {
       return <Box flexDirection="column">{blocks.map(block => <BlockLine el={el} block={block} view={view} />)}</Box>
@@ -200,7 +409,7 @@ export function registerDraw(on: On): void {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const view = await readView($)
+    const view = await readView($, e.surface)
     const blocks = placed(view, 'band')
     const el = $.ui.resolve(e) as unknown as El
     const strip = await stripView($, el as Record<string, any>, e.props.bodyColumns)

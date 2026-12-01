@@ -1,3 +1,5 @@
+import { MOTION } from './spark'
+
 // The context block as a card, in three styles the person shuffles through: a ring (0), a segmented bar with a
 // trend line (1), and a small ring with the trend and an estimate of replies left (2). Each is one pure-vector
 // picture with a light version; its alt text carries every number for a reader that cannot see it.
@@ -56,25 +58,38 @@ const TONES: Record<Tone, [string, string]> = { green: ['#5DCAA5', '#0F6E56'], a
 const tones = (mode: 0 | 1) => Object.entries(TONES).map(([t, c]) => `.ctx-f-${t}{fill:${c[mode]}}.ctx-k-${t}{stroke:${c[mode]}}`).join('')
 const CSS =
   `.ctx-t{fill:#ecebe8}.ctx-s{fill:#a19f99}.ctx-track{stroke:#3b3a37}.ctx-seg{fill:#3b3a37}${tones(0)}` +
-  `@media (prefers-color-scheme: light){.ctx-t{fill:#1f1e1d}.ctx-s{fill:#6b6a66}.ctx-track{stroke:#e2e0da}.ctx-seg{fill:#e2e0da}${tones(1)}}`
+  `@media (prefers-color-scheme: light){.ctx-t{fill:#1f1e1d}.ctx-s{fill:#6b6a66}.ctx-track{stroke:#e2e0da}.ctx-seg{fill:#e2e0da}${tones(1)}}` +
+  // The newest trend point pops in, and newly lit segments fade in one after another.
+  `.cc-pop{transform-box:fill-box;transform-origin:center;animation:cc-pop .6s cubic-bezier(.3,1.6,.5,1) both}` +
+  `@keyframes cc-pop{from{transform:scale(0)}}.cc-lit{animation:cc-lit .5s ease-out both}@keyframes cc-lit{from{opacity:0}}${MOTION}`
 
-const svg = (height: number, body: string) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 ${height}" font-family="system-ui, sans-serif"><style>${CSS}</style>${body}</svg>`
+const svg = (height: number, body: string, motion = '') =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 ${height}" font-family="system-ui, sans-serif"><style>${CSS}${motion}</style>${body}</svg>`
+
+const clamp = (percent: number | undefined) => Math.max(0, Math.min(100, percent ?? 0))
 
 const text = (x: number, y: number, size: number, cls: string, words: string, extra = '') =>
   `<text x="${x}" y="${y}" font-size="${size}" class="${cls}"${extra}>${words}</text>`
 
-/** A ring filled to the percent, starting at the top. */
-function ring(cx: number, cy: number, r: number, width: number, c: ContextNow, tone: Tone): string {
-  const around = 2 * Math.PI * r
-  const filled = Math.max(0, Math.min(1, (c.percent ?? 0) / 100)) * around
-  return (
-    `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" class="ctx-track" stroke-width="${width}"/>` +
-    (filled > 0
-      ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" class="ctx-k-${tone}" stroke-width="${width}" stroke-linecap="round" ` +
-        `stroke-dasharray="${filled.toFixed(1)} ${around.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"/>`
-      : '')
-  )
+/**
+ * A ring filled to the percent, starting at the top; it sweeps there from `from` when that differs. The keyframes
+ * are named by their own numbers, so two pictures in one page never share a name for different sweeps.
+ */
+function ring(cx: number, cy: number, r: number, width: number, c: ContextNow, tone: Tone, from?: number): { body: string; motion: string } {
+  const around = (2 * Math.PI * r).toFixed(1)
+  const filled = ((clamp(c.percent) / 100) * 2 * Math.PI * r).toFixed(1)
+  const start = from === undefined ? filled : ((clamp(from) / 100) * 2 * Math.PI * r).toFixed(1)
+  const name = `cc-ring-${r}-${start.replace('.', '_')}-${filled.replace('.', '_')}`
+  const sweeps = start !== filled && Number(filled) > 0
+  return {
+    body:
+      `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" class="ctx-track" stroke-width="${width}"/>` +
+      (Number(filled) > 0
+        ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" class="ctx-k-${tone}${sweeps ? ` cc-m ${name}` : ''}" stroke-width="${width}" stroke-linecap="round" ` +
+          `stroke-dasharray="${filled} ${around}" transform="rotate(-90 ${cx} ${cy})"/>`
+        : ''),
+    motion: sweeps ? `.${name}{animation:${name} .9s cubic-bezier(.2,.8,.2,1) both}@keyframes ${name}{from{stroke-dasharray:${start} ${around}}}` : '',
+  }
 }
 
 /** The trend of the last readings in a box, scaled to their own range; a dashed line until there are two. */
@@ -88,20 +103,25 @@ function trend(x0: number, y0: number, x1: number, y1: number, history: number[]
   return (
     `<polygon points="${x0},${y1} ${line} ${x1},${y1}" class="ctx-f-${tone}" fill-opacity="0.15"/>` +
     `<polyline points="${line}" fill="none" class="ctx-k-${tone}" stroke-width="2" stroke-linejoin="round"/>` +
-    `<circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="3.5" class="ctx-f-${tone}"/>`
+    `<circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="3.5" class="ctx-f-${tone} cc-m cc-pop"/>`
   )
 }
 
 const percentWords = (c: ContextNow) => (c.percent === undefined ? '–' : `${Math.round(c.percent)}%`)
 
-/** The card for one style: 0 ring, 1 bar and trend, 2 ring, trend and estimate. */
-export function contextCardSvg(style: number, c: ContextNow, history: number[]): string {
+/**
+ * The card for one style: 0 ring, 1 bar and trend, 2 ring, trend and estimate. `from` is the percent it showed
+ * before: the ring sweeps on from there and the segments lit since fade in. Absent, it is drawn still.
+ */
+export function contextCardSvg(style: number, c: ContextNow, history: number[], from?: number): string {
   const { word, tone } = contextStatus(c.percent)
   if (style === 1) {
-    const lit = Math.round((c.percent ?? 0) / 10)
+    const lit = Math.round(clamp(c.percent) / 10)
+    const litBefore = from === undefined ? lit : Math.round(clamp(from) / 10)
     const segments = Array.from({ length: 10 }, (_, i) => {
       const cls = i >= lit ? 'ctx-seg' : i < 5 ? 'ctx-f-green' : i < 8 ? 'ctx-f-amber' : 'ctx-f-red'
-      return `<rect x="${12 + i * 22}" y="58" width="18" height="12" rx="3" class="${cls}"/>`
+      const fades = i < lit && i >= litBefore
+      return `<rect x="${12 + i * 22}" y="58" width="18" height="12" rx="3" class="${cls}${fades ? ' cc-m cc-lit' : ''}"${fades ? ` style="animation-delay:${(i - litBefore) * 70}ms"` : ''}/>`
     }).join('')
     return svg(
       150,
@@ -113,24 +133,28 @@ export function contextCardSvg(style: number, c: ContextNow, history: number[]):
     )
   }
   if (style === 2) {
+    const small = ring(44, 48, 32, 9, c, tone, from)
     return svg(
       156,
-      ring(44, 48, 32, 9, c, tone) +
+      small.body +
         text(44, 54, 17, 'ctx-t', percentWords(c), ' text-anchor="middle" font-weight="600"') +
         text(92, 42, 15, 'ctx-t', tokens(c), ' font-weight="600"') +
         text(92, 62, 12, `ctx-f-${tone}`, word) +
         trend(12, 88, 228, 120, history, tone) +
         text(12, 146, 12, 'ctx-s', estimate(history)),
+      small.motion,
     )
   }
   const pill = word.length * 6.4 + 20
+  const big = ring(120, 74, 54, 14, c, tone, from)
   return svg(
     180,
-    ring(120, 74, 54, 14, c, tone) +
+    big.body +
       text(120, 84, 30, 'ctx-t', percentWords(c), ' text-anchor="middle" font-weight="600"') +
       text(120, 102, 11, 'ctx-s', 'used', ' text-anchor="middle"') +
       text(120, 148, 13, 'ctx-s', `${tokens(c)} tokens`, ' text-anchor="middle"') +
       `<rect x="${(120 - pill / 2).toFixed(1)}" y="156" width="${pill.toFixed(1)}" height="20" rx="10" class="ctx-f-${tone}" fill-opacity="0.18"/>` +
       text(120, 170, 12, `ctx-f-${tone}`, word, ' text-anchor="middle"'),
+    big.motion,
   )
 }

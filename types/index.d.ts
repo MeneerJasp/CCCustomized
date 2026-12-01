@@ -88,6 +88,9 @@ export type LayoutAction =
   | { kind: 'size'; id: string; size: Size }
   | { kind: 'remove'; id: string }
 
+/** Running totals after each refresh, newest last, the last 13: the dashboard draws what each turn added. */
+export type Trends = { cost: number[]; tools: number[] }
+
 export type SourceValues = {
   context?: { percent?: number; tokens?: number; window: number }
   limits?: { kind: string; percentUsed: number; resetsAt?: string }[]
@@ -130,6 +133,8 @@ declare module 'claude-code' {
       blockStyles: Record<string, number>
       /** The context window's percent after each reply, newest last, the last 12. */
       contextHistory: number[]
+      /** The session cost and the tool count after each refresh, for the cards' per-turn bars. */
+      trends: Trends
       /** Each Live background's quality, 0 (Ultra low) to 4 (Ultra high), by background id; High when absent. */
       bgQuality: Record<string, number>
       /** 1 while Claude works on a turn of this session, 0 otherwise: Live backgrounds liven with it. */

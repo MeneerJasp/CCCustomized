@@ -15,6 +15,8 @@ export const world = (
     draft?: string
     /** Makes the fake app refuse a theme: return the refusal's message, or undefined to accept. */
     refuse?: (args: Record<string, unknown>) => string | undefined
+    /** What the session's usage reads as; context 42% and no usage limits when left out. */
+    usage?: Record<string, unknown>
   } = {},
 ) => {
   const seen: Seen[] = []
@@ -43,7 +45,7 @@ export const world = (
     const root = opts.root?.() ?? '/work'
     return { vcs: 'git', root, mainRoot: null, revision: null, branch: 'main', defaultBranch: 'main', remote: null } as never
   })
-  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000, percent: 42 }, rateLimits: [] } }) as never)
+  on('session.usage', () => ({ value: opts.usage ?? { startedAt: 0, context: { window: 200000, percent: 42 }, rateLimits: [] } }) as never)
   on('session.model', () => ({ value: 'claude-test' }) as never)
   on('session.turns', () => ({ value: 1 }) as never)
   // As the app does: rows carry a uuid only on a read that names `last` or `after`.

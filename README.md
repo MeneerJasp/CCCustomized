@@ -63,6 +63,8 @@ There is nothing else to set up. New chats have `/customize` right away. A chat 
 
 A manual block marked **per project** keeps its content separately for each project folder (for example, open PRs per repository). Blocks show as a number, a list, a progress bar or text.
 
+In the desktop app, the phone app and VS Code each block is a card with its number large. Cost and tool calls get bars of what each turn added, the clock a face whose hands turn, usage limits a bar each with when they reset, and the context ring sweeps on from where it was. The pictures take your look's accent colour, and they hold still when your system asks for reduced motion. The terminal shows the same cards as text.
+
 Examples Claude can start from (it gets these from the tools):
 
 ```json
