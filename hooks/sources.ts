@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, SessionMessage, Timer } from 'claude-code'
 
 import type { GitNow, Source, SourceValues, Trends } from '../types'
+import { cheer, worthCheering } from './cheer'
 import { pushHistory } from './context-card'
 import { syncWeather } from './forecast'
 import { pushReading } from './spark'
@@ -178,6 +179,8 @@ export function registerSources(on: On): void {
   }).catch(($, e, next) => next(e))
   on('classic.PostToolUse', async ($, e, next) => {
     await waiting($, false)
+    // Tests that passed, a commit or a push: the background celebrates.
+    if (e.tool_name === 'Bash' && worthCheering(e.tool_input, e.tool_response)) await cheer($)
     return next(e)
   }).catch(($, e, next) => next(e))
   on('classic.PostToolUseFailure', async ($, e, next) => {

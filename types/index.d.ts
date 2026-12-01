@@ -153,6 +153,10 @@ declare module 'claude-code' {
       waiting: boolean
       /** Whether the person turned that glow off; null until the session's start reads it. */
       glowOff: boolean | null
+      /** True while a celebration plays (tests passed, a commit, a push): backgrounds roll out rings of light. */
+      cheer: boolean
+      /** Whether the person turned celebrations off; null until the session's start reads it. */
+      cheerOff: boolean | null
       /** The weather outside as the photo shader numbers it, shown on photos in place of their own; null: off. */
       outside: number | null
       /** How high the sun is where the person lives, -1 (night) to 1 (day), while day and night is on; null while it is off. */

@@ -1,8 +1,9 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { weatherOfCode } from '../hooks/auto'
 import { flockOf, withWeather } from '../hooks/backdrop'
+import { worthCheering } from '../hooks/cheer'
 import { sunElevation, sunLevel, withSun } from '../hooks/sun'
 import { openStudio, start, world } from './helpers'
 
@@ -81,6 +82,59 @@ test("Claude's own question glows until it is answered; /bg glow off turns the g
   await $.classic.Notification({ message: 'Claude needs your permission', notification_type: 'permission_prompt' } as never)
   expect(await busy()).toBe(1)
   await ui.unmount()
+})
+
+test('tests that passed, a commit or a push roll light over the background for a moment; /bg celebrate off stops it', async ($, on) => {
+  const time = mock.clock(on, { now: NOW })
+  const { stored } = world(on, { look: { v: 1, backdrop: { scene: 'ccc-live-aurora' } } })
+  classic(on)
+  await start($)
+  const ui = await $.ui.mount(backdrop('ccc-live-aurora'))
+  const busy = async () => (await shaderOf(ui))?.values?.busy
+  const bash = (command: string, stdout = '') =>
+    $.classic.PostToolUse({ tool_name: 'Bash', tool_input: { command }, tool_response: { stdout, stderr: '', interrupted: false }, tool_use_id: 'u' } as never)
+  await bash('npm test', 'Tests: 12 passed, 12 total')
+  expect(await busy()).toBe(3)
+  await time.advance(1500)
+  expect(await busy()).toBe(0)
+  // Looking for a test runner's name runs no tests, and a run that printed failures did not pass.
+  await bash('grep -rn "jest" src')
+  await bash('npm test 2>&1 | tail -3', 'Tests: 2 failed, 10 passed')
+  expect(await busy()).toBe(0)
+  expect(await run($, 'bg', 'celebrate off')).toBe('No celebrations.')
+  expect(stored.auto).toEqual({ cheer: false })
+  await bash('git commit -m "Add a thing"', '[main 1a2b3c4] Add a thing')
+  expect(await busy()).toBe(0)
+  await ui.unmount()
+})
+
+test('which commands are worth a celebration', () => {
+  const ran = (command: string, stdout = '', stderr = '') => worthCheering({ command }, { stdout, stderr, interrupted: false })
+  const passes = [
+    'npm test',
+    'pnpm run test:unit',
+    'npx vitest run',
+    'python -m pytest -q',
+    'CI=1 cargo test',
+    'cd app && go test ./...',
+    'git commit -m "Fix it"',
+    'git -C repo push origin main',
+    'git add . && git commit -m x && git push',
+  ]
+  expect(passes.filter(command => !ran(command))).toEqual([])
+  const fails = [
+    ran('grep -rn "jest" src'),
+    ran('echo pytest'),
+    ran('git status'),
+    ran('git log --grep=commit'),
+    ran('git commit --dry-run'),
+    ran('npm test', 'Tests: 1 failed, 3 passed'),
+    ran('cargo test', 'test result: FAILED. 3 passed; 1 failed'),
+    ran('git push', '', 'Everything up-to-date'),
+    worthCheering({ command: 'npm test', run_in_background: true }, { stdout: '' }),
+    worthCheering({ command: 'npm test' }, { stdout: '', interrupted: true }),
+  ]
+  expect(fails.filter(Boolean)).toEqual([])
 })
 
 test('/weather, /birds and /bg change the photo in use at once, keeping it one entry of My backgrounds', async ($, on) => {
@@ -282,6 +336,8 @@ test('the Backgrounds panel sets shuffle and the glow, and Outside offers /weath
   expect(await ui.find({ text: /A different background each day/ })).toBeDefined()
   await ui.press({ key: 'bg-glow:off' })
   expect(stored.auto).toEqual({ shuffle: 'day', glow: false })
+  await ui.press({ key: 'bg-cheer:off' })
+  expect(stored.auto).toEqual({ shuffle: 'day', glow: false, cheer: false })
   await ui.press({ key: 'bg-weather:outside' })
   expect(filled).toEqual(['/weather real '])
   // Day and night needs a town: with none for the weather either, it offers /bg sun.

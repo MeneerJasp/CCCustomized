@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { BgGroup, Look, LookBackdrop, MyScene } from '../types'
-import { readAuto, setGlow, setShuffle, setSun, setTown, weatherWords } from './auto'
+import { readAuto, setCheer, setGlow, setShuffle, setSun, setTown, weatherWords } from './auto'
 import type { Shuffle } from './auto'
 import type { Weather } from './backdrop'
 import { flockOf, weatherSpec, withBirds, withWeather } from './backdrop'
@@ -228,6 +228,7 @@ export async function backgroundsView(
   const auto = await readAuto($)
   const town = auto.town
   const glow = auto.glow !== false
+  const cheers = auto.cheer !== false
   const chips: [BgGroup | 'mine', string][] = [...BG_GROUPS, ...(mine.length > 0 ? [['mine', 'My backgrounds'] as [BgGroup | 'mine', string]] : [])]
   const gallery = (
     <Box key="bg-gallery" flexDirection="column" gap={1}>
@@ -379,6 +380,16 @@ export async function backgroundsView(
             <Button key="bg-glow:off" label="Off" {...chip(!glow)} onPress={() => setGlow($, false).then(text => note($, text))} />
           </Box>
           {glow && <Text dimColor>Live backgrounds and photos glow softly along the bottom while a question or permission prompt waits for you.</Text>}
+        </Box>
+      )}
+      {group === null && (
+        <Box key="bg-cheer" flexDirection="column">
+          <Box flexDirection="row" flexWrap="wrap" gap={1} alignItems="center">
+            <Text dimColor>When tests pass or Claude commits</Text>
+            <Button key="bg-cheer:on" label="Celebrate" {...chip(cheers)} onPress={() => setCheer($, true).then(text => note($, text))} />
+            <Button key="bg-cheer:off" label="Off" {...chip(!cheers)} onPress={() => setCheer($, false).then(text => note($, text))} />
+          </Box>
+          {cheers && <Text dimColor>Rings of gold light roll out over Live backgrounds and photos for a couple of seconds.</Text>}
         </Box>
       )}
       {rows.map((row, r) => (

@@ -18,6 +18,7 @@ import type { Place } from './sun'
 const lookFromAtom = atom({ plugin: 'cccustomized', key: 'lookFrom' } as const, null as string | null)
 const outsideAtom = atom({ plugin: 'cccustomized', key: 'outside' } as const, null as number | null)
 const glowOffAtom = atom({ plugin: 'cccustomized', key: 'glowOff' } as const, null as boolean | null)
+const cheerOffAtom = atom({ plugin: 'cccustomized', key: 'cheerOff' } as const, null as boolean | null)
 const shuffledAtom = atom({ plugin: 'cccustomized', key: 'shuffledNow' } as const, false)
 const waitAtom = atom({ plugin: 'cccustomized', key: 'waiting' } as const, false)
 
@@ -36,6 +37,8 @@ export type Auto = {
   town?: Town
   /** False: no glow while Claude waits for the person. */
   glow?: false
+  /** False: no celebration when Claude's tests pass or it commits or pushes (cheer.ts). */
+  cheer?: false
   /** Where the sun is that a photo follows (day and night); absent, it is off. */
   sun?: Place
   /** The weather block's own town (forecast.ts); absent, it shows real weather's or day and night's. */
@@ -76,6 +79,7 @@ export async function readAuto($: EngineInterface): Promise<Auto> {
     auto.town = { name: t.name, lat: t.lat as number, lon: t.lon as number, fx: t.fx as number }
   }
   if (raw.glow === false) auto.glow = false
+  if (raw.cheer === false) auto.cheer = false
   const p = raw.sun
   if (isObj(p) && typeof p.name === 'string' && [p.lat, p.lon].every(n => typeof n === 'number' && Number.isFinite(n))) {
     auto.sun = { name: p.name, lat: p.lat as number, lon: p.lon as number }
@@ -131,6 +135,7 @@ async function shuffled($: EngineInterface, auto: Auto, look: Look | null): Prom
 export async function startAuto($: EngineInterface): Promise<Look | null> {
   const auto = await readAuto($)
   await update($, glowOffAtom, () => auto.glow === false)
+  await update($, cheerOffAtom, () => auto.cheer === false)
   await update($, outsideAtom, () => auto.town?.fx ?? null)
   if (auto.town !== undefined) startTown($)
   await followSun($, auto.sun)
@@ -294,6 +299,15 @@ export async function setGlow($: EngineInterface, on: boolean): Promise<string> 
   return on
     ? 'Your Live background and photos glow softly along the bottom while Claude waits for you to answer.'
     : 'No glow while Claude waits for you.'
+}
+
+/** Turns celebrations on (the default) or off. What to tell the person. */
+export async function setCheer($: EngineInterface, on: boolean): Promise<string> {
+  await changeAuto($, ({ cheer: _cheer, ...rest }) => (on ? rest : { ...rest, cheer: false }))
+  await update($, cheerOffAtom, () => !on)
+  return on
+    ? 'When tests Claude runs pass, or it commits or pushes, rings of light roll out over your Live background or photo.'
+    : 'No celebrations.'
 }
 
 /** Whether the background glows while Claude waits for the person. */

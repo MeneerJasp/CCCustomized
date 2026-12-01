@@ -10,6 +10,8 @@ const lookAtom = atom({ plugin: 'cccustomized', key: 'look' } as const, null as 
 const qualityAtom = atom({ plugin: 'cccustomized', key: 'bgQuality' } as const, {} as Record<string, number>)
 const busyAtom = atom({ plugin: 'cccustomized', key: 'busy' } as const, 0)
 const waitAtom = atom({ plugin: 'cccustomized', key: 'waiting' } as const, false)
+// True while a celebration plays (cheer.ts).
+const cheerAtom = atom({ plugin: 'cccustomized', key: 'cheer' } as const, false)
 // The weather outside (auto.ts setTown) as fx, shown on photos in place of their own; null while that is off.
 const outsideAtom = atom({ plugin: 'cccustomized', key: 'outside' } as const, null as number | null)
 // How high the sun is where the person lives (sun.ts), -1 night to 1 day; null while day and night is off.
@@ -124,9 +126,10 @@ export function registerBackdrop(on: On): void {
     // every one is written out here; anywhere else, the picture shows alone.
     if (e.surface === 'desktop' && isLive && q >= 2) {
       const { Shader } = $.ui.resolve(e)
-      // `busy` is 1 while Claude works on a turn and 2 while it waits for the person to answer: the app eases the
-      // shader to it, so the scene livens and settles, and glows along the bottom while Claude waits.
-      const values = { q, busy: (await read($, waitAtom)) ? 2 : await read($, busyAtom) }
+      // `busy` is 1 while Claude works on a turn, 2 while it waits for the person to answer and 3 while a celebration
+      // plays: the app eases the shader to it, so the scene livens and settles, glows along the bottom while Claude
+      // waits, and rolls rings of light out from the bottom when tests pass or Claude commits or pushes.
+      const values = { q, busy: (await read($, cheerAtom)) ? 3 : (await read($, waitAtom)) ? 2 : await read($, busyAtom) }
       if (scene === 'ccc-live-tide') return <Shader module="./shaders/tide.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-light') return <Shader module="./shaders/light.ts" values={values}>{picture}</Shader>
       if (scene === 'ccc-live-aurora') return <Shader module="./shaders/aurora.ts" values={values}>{picture}</Shader>

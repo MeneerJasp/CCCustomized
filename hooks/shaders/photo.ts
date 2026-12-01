@@ -50,22 +50,35 @@ const SKY = NONE + 1
 // colour in 10 bits, red 3, green 4, blue 3 (the app rounds a value to about 1024 steps of its range, so 0xRRGGBB came
 // out as 0xRR0000). None for any other photo. Then its weather, fx (see sort). Eight values, the most a shader has, so
 // day and night rides in q's fraction (see sun).
-const v = values({ q: [0, 4], busy: [0, 2], birds: [0, MAX_BIRDS], flockY: [0, 1], flockH: [0, 0.5], flockW: [0, 0.2], ink: [0, 1023], fx: [0, 63] })
+const v = values({ q: [0, 4], busy: [0, 3], birds: [0, MAX_BIRDS], flockY: [0, 1], flockH: [0, 0.5], flockW: [0, 0.2], ink: [0, 1023], fx: [0, 63] })
 
-// busy is 1 while Claude works and 2 while it waits for you (a question or a permission prompt): work is how much it
-// works, and needs draws the waiting.
+// busy is 1 while Claude works, 2 while it waits for you (a question or a permission prompt) and 3 while a
+// celebration plays: work is how much it works, and needs draws the waiting and the celebration.
 const work = (): number => min(v.busy, 1)
 
 /**
- * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer. Only the
- * lower half is worked out: a branch on the pixel's place alone costs only the area it covers.
+ * A soft warm light rising from the bottom edge and breathing slowly while Claude waits for you to answer; and while a
+ * celebration plays (busy above 2: tests passed, a commit, a push), rings of gold light rolling out from the bottom
+ * middle over a swell of light. The waiting light is worked out only in the lower half (a branch on the pixel's place
+ * costs only the area it covers), the celebration only while it plays (a branch on a value costs nothing otherwise).
  */
 const needs = (c: vec3, uv: vec2): vec3 => {
   let out = c
+  const cheer = min(max(v.busy - 2, 0), 1)
   if (uv.y > 0.5) {
     const rise = smoothstep(0.5, 1, uv.y)
-    const glow = max(v.busy - 1, 0) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
+    const glow = min(max(v.busy - 1, 0), 1) * (1 - cheer) * (0.5 + 0.18 * sin(time * 2.4)) * rise * rise * rise
     out = vec3(c + (vec3(1) - c) * vec3(1, 0.66, 0.32) * glow)
+  }
+  if (cheer > 0.004) {
+    // Measured in screen heights from just below the bottom middle, so the rings stay round. Each ring is a sawtooth
+    // rolling outward, brightest at its leading edge with a soft glow behind it; a fade keeps them near the bottom.
+    const d = length(vec2((uv.x - 0.5) * size.x / size.y, uv.y - 1.08))
+    const wave = fract(d * 3.5 - time * 1.4)
+    const crest = wave * wave * wave * wave
+    const fade = max(1 - d * 0.75, 0)
+    const light = cheer * fade * (0.32 * fade + 0.55 * crest)
+    out = vec3(out + (vec3(1) - out) * vec3(1, 0.8, 0.45) * min(light, 1))
   }
   return out
 }
