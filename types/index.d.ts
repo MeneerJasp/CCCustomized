@@ -94,12 +94,17 @@ export type Trends = { cost: number[]; tools: number[] }
 /** The weather now and today in the weather block's town (°C, percent chance of rain), from Open-Meteo. */
 export type WeatherNow = { place: string; temp: number; code: number; day: boolean; high?: number; low?: number; rain?: number }
 
+/** A git copy's state: files changed (modified, added or deleted), new files git doesn't know yet, files in conflict, commits not pushed. */
+export type GitNow = { changed: number; untracked: number; conflicts: number; unpushed: number }
+
 export type SourceValues = {
   context?: { percent?: number; tokens?: number; window: number }
   limits?: { kind: string; percentUsed: number; resetsAt?: string }[]
   cost?: number
   model?: string
   branch?: string | null
+  /** The git copy's state, read only while a branch block exists. */
+  git?: GitNow
   turns?: number
   tools: number
   clock: number

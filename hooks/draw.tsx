@@ -4,7 +4,7 @@ import type { EngineInterface, On } from 'claude-code'
 import type { Block, BlockData, Layout, Look, Place, SourceValues, Trends } from '../types'
 import { contextAlt, contextCardSvg, contextStatus, STYLES } from './context-card'
 import { editView, setEditing } from './edit'
-import { blockSummary, dataFor, skyOf, townName } from './format'
+import { blockSummary, dataFor, gitWords, skyOf, townName } from './format'
 import { clampFree, DASHBOARD, DEFAULT_LAYOUT, defaultFree, FLOAT, stackFree } from './layout'
 import { accentOf, barsSvg, BARS_H, BARS_W, CLOCK, clockSvg, SKY, skySvg, steps } from './spark'
 import { stripView } from './strip'
@@ -187,8 +187,16 @@ function inside(el: El, block: Block, view: View, pictures: boolean, narrow: boo
         picture: pictures && <Bars el={el} readings={view.trends.tools} accent={view.accent} unit={String} />,
       })
     }
-    case 'branch':
-      return stat({ value: s.value, label: s.label, mono: v.branch !== null && v.branch !== undefined })
+    case 'branch': {
+      const g = v.git
+      const clean = g !== undefined && g.changed + g.untracked + g.conflicts + g.unpushed === 0
+      return stat({
+        value: s.value,
+        label: 'branch',
+        mono: v.branch !== null && v.branch !== undefined,
+        ...(g ? { note: gitWords(g), ...(g.conflicts > 0 ? { noteColor: 'error' } : clean ? { noteColor: 'success' } : {}) } : {}),
+      })
+    }
     case 'clock':
       return stat({
         value: s.value,
@@ -264,6 +272,7 @@ export function BlockView({ el, block, view, width, onCycle, pictures, narrow }:
 function lineColor(block: Block, v: SourceValues): string | undefined {
   if (block.source === 'context' && v.context?.percent !== undefined) return fullness(v.context.percent)
   if (block.source === 'limits' && v.limits?.length) return fullness(Math.max(...v.limits.map(l => l.percentUsed)))
+  if (block.source === 'branch' && (v.git?.conflicts ?? 0) > 0) return 'error'
   return undefined
 }
 

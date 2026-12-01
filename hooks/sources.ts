@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, SessionMessage, Timer } from 'claude-code'
 
-import type { SourceValues, Trends } from '../types'
+import type { GitNow, Source, SourceValues, Trends } from '../types'
 import { pushHistory } from './context-card'
 import { syncWeather } from './forecast'
 import { pushReading } from './spark'
@@ -51,8 +51,16 @@ const attempt = async <T>(get: () => Promise<T>): Promise<T | undefined> => {
   }
 }
 
-/** Reads every built-in source; one failing read leaves the others filled. */
-export async function readSources($: EngineInterface, tools: number): Promise<SourceValues> {
+/** The git copy at `root`: files changed and commits not pushed yet, as the app's own git status gives them. */
+async function gitNow($: EngineInterface, root: string): Promise<GitNow | undefined> {
+  const got = await $.vcs.status({ path: root })
+  if (got.unknown !== undefined) return undefined
+  const count = (...states: string[]) => got.changes.filter(c => states.includes(c.state)).length
+  return { changed: count('modified', 'added', 'deleted'), untracked: count('untracked'), conflicts: count('conflict'), unpushed: got.unpublished }
+}
+
+/** Reads every built-in source, the git copy's state only with `git`; one failing read leaves the others filled. */
+export async function readSources($: EngineInterface, tools: number, git = false): Promise<SourceValues> {
   const values: SourceValues = { tools, clock: (await attempt(() => $.clock.now())) ?? 0 }
   const usage = await attempt(() => $.session.usage())
   if (usage !== undefined) {
@@ -66,6 +74,7 @@ export async function readSources($: EngineInterface, tools: number): Promise<So
   if (cwd !== undefined) {
     const repo = await attempt(() => $.vcs.detect({ path: cwd }))
     if (repo !== undefined) values.branch = repo?.branch ?? null
+    if (git && repo?.vcs === 'git') values.git = await attempt(() => gitNow($, repo.root))
   }
   return JSON.parse(JSON.stringify(values)) as SourceValues
 }
@@ -88,7 +97,8 @@ async function countToolUses($: EngineInterface, after: string | null): Promise<
 /** Re-reads every source, keeping the running tool count. */
 export async function refreshSources($: EngineInterface): Promise<void> {
   const prev = await read($, valuesAtom)
-  const fresh = await readSources($, prev.tools)
+  // git status reads the whole copy: only while a branch block shows it.
+  const fresh = await readSources($, prev.tools, await hasBlock($, 'branch'))
   // The weather is checked on its own timer (forecast.ts): kept as it was.
   if (prev.weather !== undefined) fresh.weather = prev.weather
   await update($, valuesAtom, () => fresh)
@@ -119,9 +129,9 @@ export async function syncClock($: EngineInterface): Promise<void> {
   }
 }
 
-async function hasToolsBlock($: EngineInterface): Promise<boolean> {
+async function hasBlock($: EngineInterface, source: Source): Promise<boolean> {
   const blocks = await $.store.get('blocks')
-  return Array.isArray(blocks) && blocks.some(b => typeof b === 'object' && b !== null && (b as { source?: unknown }).source === 'tools')
+  return Array.isArray(blocks) && blocks.some(b => typeof b === 'object' && b !== null && (b as { source?: unknown }).source === source)
 }
 
 /** Anchors the tool count at the newest row, so each turn reads only what came after it. */
@@ -134,7 +144,7 @@ async function seedAnchor($: EngineInterface): Promise<void> {
 export async function startSources($: EngineInterface): Promise<void> {
   await refreshSources($)
   await syncClock($)
-  if (await hasToolsBlock($)) await seedAnchor($)
+  if (await hasBlock($, 'tools')) await seedAnchor($)
 }
 
 export function registerSources(on: On): void {
@@ -150,7 +160,7 @@ export function registerSources(on: On): void {
     await update($, busyAtom, () => 0)
     await waiting($, false)
     // The transcript is read only while some block shows tool calls, and then only the new rows.
-    if (await hasToolsBlock($)) {
+    if (await hasBlock($, 'tools')) {
       const counted = await countToolUses($, await read($, seenUpToAtom))
       await update($, seenUpToAtom, () => counted.upTo)
       await update($, valuesAtom, v => ({ ...v, tools: v.tools + counted.count }))

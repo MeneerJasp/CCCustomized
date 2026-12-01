@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { formatSource } from '../hooks/format'
+import { formatSource, gitWords } from '../hooks/format'
 import { readSources } from '../hooks/sources'
 
 const USAGE = {
@@ -44,6 +44,36 @@ test('no repository: branch is null and shows "no repo"', async () => {
   const v = await readSources(fake({ vcs: { detect: async () => null } }), 0)
   expect(v.branch).toBeNull()
   expect(formatSource('branch', v).value).toBe('no repo')
+})
+
+test('with a branch block it reads the git copy: files changed, new, in conflict and commits to push', async () => {
+  const detect = async () => ({ vcs: 'git', root: '/repo', branch: 'main' })
+  const asked: string[] = []
+  const status = async (e: { path: string }) => {
+    asked.push(e.path)
+    return {
+      changes: [
+        { path: 'a.ts', state: 'modified' },
+        { path: 'b.ts', state: 'added' },
+        { path: 'c.ts', state: 'deleted' },
+        { path: 'd.ts', state: 'untracked' },
+        { path: 'e.ts', state: 'conflict' },
+      ],
+      unpublished: 2,
+    }
+  }
+  const v = await readSources(fake({ vcs: { detect, status } }), 0, true)
+  expect(asked).toEqual(['/repo'])
+  expect(v.git).toEqual({ changed: 3, untracked: 1, conflicts: 1, unpushed: 2 })
+  expect(formatSource('branch', v)).toEqual({ value: 'main', label: '1 conflict · 3 changed · 1 new · 2 to push' })
+  // Without a branch block git status isn't run; where the app can't say, the branch shows alone.
+  expect((await readSources(fake({ vcs: { detect, status } }), 0)).git).toBeUndefined()
+  expect(asked.length).toBe(1)
+  const unknown = await readSources(fake({ vcs: { detect, status: async () => ({ unknown: 'not trusted' }) } }), 0, true)
+  expect(unknown.git).toBeUndefined()
+  expect(formatSource('branch', unknown)).toEqual({ value: 'main', label: 'branch' })
+  expect(gitWords({ changed: 0, untracked: 0, conflicts: 0, unpushed: 0 })).toBe('clean, all pushed')
+  expect(gitWords({ changed: 0, untracked: 0, conflicts: 2, unpushed: 0 })).toBe('2 conflicts')
 })
 
 test('before the first response there is no percent: it shows a dash', async () => {

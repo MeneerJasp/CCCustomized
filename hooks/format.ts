@@ -1,4 +1,4 @@
-import type { Block, BlockData, Source, SourceValues } from '../types'
+import type { Block, BlockData, GitNow, Source, SourceValues } from '../types'
 
 import type { Sky } from './spark'
 
@@ -39,6 +39,17 @@ export function skyOf(code: number): { words: string; sky: Sky } {
   return found ? { words: found[1], sky: found[2] } : { words: 'Cloudy', sky: 'cloudy' }
 }
 
+/** A git copy's state in a few words: "1 conflict · 3 changed · 2 new · 1 to push", or "clean, all pushed". */
+export function gitWords(g: GitNow): string {
+  const parts = [
+    g.conflicts > 0 && `${g.conflicts} ${g.conflicts === 1 ? 'conflict' : 'conflicts'}`,
+    g.changed > 0 && `${g.changed} changed`,
+    g.untracked > 0 && `${g.untracked} new`,
+    g.unpushed > 0 && `${g.unpushed} to push`,
+  ].filter(Boolean)
+  return parts.length > 0 ? parts.join(' · ') : 'clean, all pushed'
+}
+
 /** The town's name without its country: "Oslo". */
 export const townName = (place: string): string => place.split(',')[0] ?? place
 
@@ -59,7 +70,7 @@ export function formatSource(source: Source, v: SourceValues): { value: string; 
     case 'model':
       return { value: v.model ?? '—', label: 'model' }
     case 'branch':
-      return { value: v.branch === null ? 'no repo' : (v.branch ?? '—'), label: 'branch' }
+      return { value: v.branch === null ? 'no repo' : (v.branch ?? '—'), label: v.git ? gitWords(v.git) : 'branch' }
     case 'turns':
       return { value: v.turns === undefined ? '—' : String(v.turns), label: 'turns' }
     case 'tools':

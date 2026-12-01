@@ -56,7 +56,7 @@ There is nothing else to set up. New chats have `/customize` right away. A chat 
 | 5-hour and weekly usage limits | `limits` |
 | Session cost | `cost` |
 | Model | `model` |
-| Git branch | `branch` |
+| Git branch, files changed and commits to push | `branch` |
 | Turns and tool calls this session | `turns`, `tools` |
 | Clock (updates each minute) | `clock` |
 | Weather now and today in your town (°C, every 20 minutes) | `weather` |
@@ -64,7 +64,7 @@ There is nothing else to set up. New chats have `/customize` right away. A chat 
 
 A manual block marked **per project** keeps its content separately for each project folder (for example, open PRs per repository). Blocks show as a number, a list, a progress bar or text.
 
-In the desktop app, the phone app and VS Code each block is a card with its number large. Cost and tool calls get bars of what each turn added, the clock a face whose hands turn, the weather a small moving picture of the sky with today's high, low and chance of rain, usage limits a bar each with when they reset, and the context ring sweeps on from where it was. The pictures take your look's accent colour, and they hold still when your system asks for reduced motion. The terminal shows the same cards as text.
+In the desktop app, the phone app and VS Code each block is a card with its number large. Cost and tool calls get bars of what each turn added, the clock a face whose hands turn, the weather a small moving picture of the sky with today's high, low and chance of rain, the branch how many files changed and commits wait to be pushed (red on a conflict), usage limits a bar each with when they reset, and the context ring sweeps on from where it was. The pictures take your look's accent colour, and they hold still when your system asks for reduced motion. The terminal shows the same cards as text.
 
 Examples Claude can start from (it gets these from the tools):
 
@@ -95,7 +95,7 @@ Only one theme can be active in the app at a time, so CCCustomized shares:
 
 ## Security and privacy
 
-- CCCustomized reads no files except a background drawing Claude names for it (an `.svg`, such as a converted photo, and the phone drawing beside it, checked like any drawing); it runs no commands and calls no AI model. It uses the network only while you have real weather on (`/weather real <town>`): it sends the town's name to Open-Meteo's free place search once, then the town's coordinates to Open-Meteo's forecast every 20 minutes for the weather there now. Day and night (`/bg sun <town>`) sends only the town's name to that place search, once; the sun after that is worked out on your computer. A weather block sends the town's coordinates to Open-Meteo's forecast every 20 minutes, and only while you have one. No account, key or anything else about you is sent; `/weather real off` stops it. Otherwise it only uses the app's theme, display, storage, and read-only session information (usage, model, branch, turns).
+- CCCustomized reads no files except a background drawing Claude names for it (an `.svg`, such as a converted photo, and the phone drawing beside it, checked like any drawing); it runs no commands and calls no AI model (a branch block asks the app for your project's git status after each turn, on your computer, only while one exists). It uses the network only while you have real weather on (`/weather real <town>`): it sends the town's name to Open-Meteo's free place search once, then the town's coordinates to Open-Meteo's forecast every 20 minutes for the weather there now. Day and night (`/bg sun <town>`) sends only the town's name to that place search, once; the sun after that is worked out on your computer. A weather block sends the town's coordinates to Open-Meteo's forecast every 20 minutes, and only while you have one. No account, key or anything else about you is sent; `/weather real off` stops it. Otherwise it only uses the app's theme, display, storage, and read-only session information (usage, model, branch, turns).
 - When you ask for a photo background on Windows, Claude runs the photo helper ([`tools/photo-server.ps1`](tools/photo-server.ps1)). It shows your photo and the converter page to Claude's browser pane on your own computer only (localhost, behind a random address), writes the drawing beside the photo and stops. Nothing is uploaded.
 - Everything from outside (Claude, code blocks, saved settings) is checked before it is used. Bad values are refused with a message naming the field, and your current look stays.
 - Custom background drawings must be pure vector drawings: no images, scripts, links or embedded fonts. The app checks them again before drawing.

@@ -168,3 +168,26 @@ test('weather codes read as words and a kind of sky, each sky a pure vector pict
     for (const day of [true, false]) expect({ sky, day, problem: checkSceneSvg(skySvg(sky, day)) }).toEqual({ sky, day, problem: null })
   }
 })
+
+test('the branch card shows files changed and commits to push, green when clean and red on a conflict', async ($, on) => {
+  let changes = [
+    { path: 'a.ts', state: 'modified' },
+    { path: 'b.ts', state: 'untracked' },
+  ]
+  let unpublished = 2
+  on('vcs.status', () => ({ changes, unpublished }) as never)
+  world(on, { blocks: [block('git', { title: 'Git', source: 'branch', data: undefined })] })
+  await start($)
+  const desktop = await $.ui.mount(pane('desktop'))
+  expect(await desktop.find({ text: /^main$/ })).toBeDefined()
+  expect(await desktop.find({ text: /^1 changed · 1 new · 2 to push$/ })).toBeDefined()
+  // Read again after each turn: committed and pushed, then a merge that stopped on a conflict.
+  changes = []
+  unpublished = 0
+  await $.turn.complete(turn('t1'))
+  expect((await desktop.find({ text: /^clean, all pushed$/ }))?.props.color).toBe('success')
+  changes = [{ path: 'a.ts', state: 'conflict' }]
+  await $.turn.complete(turn('t2'))
+  expect((await desktop.find({ text: /^1 conflict$/ }))?.props.color).toBe('error')
+  await desktop.unmount()
+})
